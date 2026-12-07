@@ -22,7 +22,7 @@ local function ModuleDir()
 	return source:match("^@(.*)/[^/]+$") or "wowmock"
 end
 
-API.DEFAULT_BUILD = "forever-1.60.1.71139"
+API.DEFAULT_BUILD = "forever-1.60.1.71309"
 API.SNAPSHOT = ModuleDir() .. "/snapshots/" .. API.DEFAULT_BUILD .. ".lua"
 
 local function Chain(base, ...)
