@@ -150,6 +150,56 @@ describe("wowproof on wowmock", function()
 			assert.same({}, adapter.Masks(icon))
 		end)
 
+		it("builds XML masks and adds them to the textures <MaskedTextures> names", function()
+			local Xml = require("wowmock.xml")
+			Xml.Load(Xml.Parse([[<Ui>
+	<MaskTexture name="XmlRoundMask" file="Interface\CharacterFrame\TempPortraitAlphaMask" hWrapMode="CLAMPTOBLACKADDITIVE" vWrapMode="CLAMPTOBLACKADDITIVE" virtual="true"/>
+	<Frame name="XmlMaskFrame" parent="UIParent">
+		<Size x="16" y="16"/>
+		<Layers>
+			<Layer level="ARTWORK">
+				<MaskTexture parentKey="CircleMask" file="Interface\CharacterFrame\TempPortraitAlphaMask" hWrapMode="CLAMPTOBLACKADDITIVE" vWrapMode="CLAMPTOBLACKADDITIVE">
+					<Anchors>
+						<Anchor point="TOPLEFT" relativeKey="$parent.Icon" x="1" y="-1"/>
+						<Anchor point="BOTTOMRIGHT" relativeKey="$parent.Icon"/>
+					</Anchors>
+					<MaskedTextures>
+						<MaskedTexture childKey="Icon"/>
+						<MaskedTexture childKey="Inner.Glow"/>
+					</MaskedTextures>
+				</MaskTexture>
+				<Texture parentKey="Icon" setAllPoints="true"><Color r="1" g="1" b="1"/></Texture>
+				<MaskTexture parentKey="AtlasMask" atlas="CircleMaskScalable" hWrapMode="CLAMP" vWrapMode="CLAMPTOWHITE"/>
+				<MaskTexture parentKey="Inherited" inherits="XmlRoundMask" setAllPoints="true">
+					<MaskedTextures><MaskedTexture childKey="Icon"/></MaskedTextures>
+				</MaskTexture>
+			</Layer>
+		</Layers>
+		<Frames>
+			<Frame parentKey="Inner" setAllPoints="true">
+				<Layers><Layer><Texture parentKey="Glow"/></Layer></Layers>
+			</Frame>
+		</Frames>
+	</Frame>
+</Ui>]]), "masks.xml", function() end)
+			local xmlFrame = XmlMaskFrame
+			local circle = xmlFrame.CircleMask
+			assert.equals("MaskTexture", circle:GetObjectType())
+			assert.equals("ARTWORK", circle.__state.layer)
+			assert.same({ file = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+				wrapH = "CLAMPTOBLACKADDITIVE", wrapV = "CLAMPTOBLACKADDITIVE" },
+				{ file = adapter.Texture(circle).file, wrapH = adapter.Texture(circle).wrapH, wrapV = adapter.Texture(circle).wrapV })
+			assert.same({ "TOPLEFT", xmlFrame.Icon, "TOPLEFT", 1, -1 }, { circle:GetPoint(1) })
+			assert.same({ circle, xmlFrame.Inherited }, adapter.Masks(xmlFrame.Icon))
+			assert.same({ circle }, adapter.Masks(xmlFrame.Inner.Glow))
+			assert.same({ "CLAMP", "CLAMPTOWHITE" }, { adapter.Texture(xmlFrame.AtlasMask).wrapH, adapter.Texture(xmlFrame.AtlasMask).wrapV })
+			assert.equals("CLAMPTOBLACKADDITIVE", adapter.Texture(xmlFrame.Inherited).wrapH)
+			assert.equals("Interface\\CharacterFrame\\TempPortraitAlphaMask", xmlFrame.Inherited:GetTexture())
+			-- Lua's CreateMaskTexture takes the same template.
+			local made = xmlFrame:CreateMaskTexture(nil, "ARTWORK", "XmlRoundMask")
+			assert.equals("CLAMPTOBLACKADDITIVE", adapter.Texture(made).wrapV)
+		end)
+
 		it("renders a masked texture round on the quad backend", function()
 			local Layout = require("wowproof.layout")
 			local Paint = require("wowproof.paint")
