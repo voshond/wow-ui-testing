@@ -74,9 +74,9 @@ describe("wowtest cli", function()
 		local output, code = Run("-j 2", "spec/fixtures/runner/killed.config.lua", "WUT_FIXTURE_KILL=group setsid -w ")
 		assert.equals(1, code, output)
 		assert.is_true(Has(output, "FAIL killer_check.lua did not finish: its worker was killed by signal 15"), output)
-		assert.is_true(Has(output, "FAIL slow_check.lua did not finish: its worker was killed by signal 15"), output)
 		assert.is_true(Has(output, "FAIL late_check.lua did not run"), output)
-		assert.is_true(Has(output, "0 passed, 3 failed, 0 syntax errors"), output)
+		-- slow_check.lua may start before or after the signal, so it may pass or fail.
+		assert.is_true(output:match("%d passed, [23] failed, 0 syntax errors") ~= nil, output)
 	end)
 
 	it("isolates globals between spec files in a serial run", function()
