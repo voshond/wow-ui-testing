@@ -64,6 +64,19 @@ function Config.NormalizeAddons(raw)
 	return addons
 end
 
+-- The proof section the render CLI (wowproof/cli.lua) reads: setup, a file
+-- that returns the wowproof instance (or a function, or a table with a
+-- Proof() function, that builds it), and the scenario files, each returning
+-- a list of { name, build, options }.
+function Config.NormalizeProof(raw)
+	if raw == nil then return nil end
+	if type(raw) ~= "table" then error("config.proof must be a table", 0) end
+	if type(raw.setup) ~= "string" then error("config.proof.setup must name the file that builds the proof", 0) end
+	local scenarios = List(raw.scenarios, "proof.scenarios")
+	if #scenarios == 0 then error("config.proof.scenarios names no scenario file", 0) end
+	return { setup = raw.setup, scenarios = scenarios }
+end
+
 function Config.Normalize(raw)
 	if type(raw) ~= "table" then error("config must return a table", 0) end
 	local specs = {}
@@ -80,6 +93,7 @@ function Config.Normalize(raw)
 		pattern = raw.pattern or "*_spec.lua",
 		path = List(raw.path, "path"),
 		setup = raw.setup,
+		proof = Config.NormalizeProof(raw.proof),
 		syntax = { include = List(syntax.include, "syntax.include"), exclude = List(syntax.exclude, "syntax.exclude") },
 	}
 end
@@ -92,10 +106,23 @@ function Config.Find(explicit, exists)
 	error("no config found (tried " .. table.concat(Config.DEFAULT_FILES, ", ") .. "); pass --config FILE", 0)
 end
 
-function Config.Load(file)
+local function LoadRaw(file)
 	local chunk, err = loadfile(file)
 	if not chunk then error("cannot load config " .. err, 0) end
-	return Config.Normalize(chunk())
+	return chunk()
+end
+
+function Config.Load(file)
+	return Config.Normalize(LoadRaw(file))
+end
+
+-- Only what the render CLI needs: a config without specs works too.
+function Config.LoadProof(file)
+	local raw = LoadRaw(file)
+	if type(raw) ~= "table" then error("config must return a table", 0) end
+	local proof = Config.NormalizeProof(raw.proof)
+	if not proof then error(file .. " has no proof section (see the README, Rendering for agents)", 0) end
+	return { path = List(raw.path, "path"), proof = proof }
 end
 
 function Config.SpecPath(config, key)
