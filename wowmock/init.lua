@@ -1687,9 +1687,12 @@ local function HexColor(hex)
 	return NewColor(Channel(1), Channel(3), Channel(5))
 end
 
--- Enums the client has outside its API documentation (retail's values).
+-- Enums the client has outside its API documentation. GameMode is the Forever
+-- client's, from Ketho/BlizzardInterfaceResources (branch forever, commit
+-- bac27281b3ee, Resources/LuaEnum.lua). StoreError is in no dump: retail's
+-- values as stand-ins.
 local UNDOCUMENTED_ENUMS = {
-	GameMode = { Standard = 0, Plunderstorm = 1, WoWHack = 2 },
+	GameMode = { Standard = 1, Plunderstorm = 2, WoWHack = 3 },
 	StoreError = { InvalidPaymentMethod = 0, PaymentFailed = 1, WrongCurrency = 2, BattlepayDisabled = 3,
 		InsufficientBalance = 4, Other = 5, AlreadyOwned = 6, ParentalControlsNoPurchase = 7, PurchaseDenied = 8,
 		ConsumableTokenOwned = 9, TooManyTokens = 10, ItemUnavailable = 11, ClientRestricted = 12 },
