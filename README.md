@@ -9,7 +9,7 @@ Blizzard client data.
 
 | Package | What it is |
 | --- | --- |
-| `wowproof/` | Renders the frame tree of a mocked client to SVG, PNG and an HTML contact sheet. Talks to widgets only through adapters. See [wowproof/README.md](wowproof/README.md). |
+| `wowproof/` | Renders the frame tree of a mocked client to PNG and an HTML contact sheet. Talks to widgets only through adapters. See [wowproof/README.md](wowproof/README.md). |
 | `wowtest/` | A busted-style spec runner for LuaJIT and Lua 5.1 (describe / it / before_each / after_each, path, name and tag filters, parallel runs), configured per addon by a `wut.config.lua`. |
 | `wowmock/` | A mocked WoW client that loads an addon through its TOC, fires events and timers, and is held to a generated snapshot of Blizzard's documented client API. |
 
@@ -20,8 +20,19 @@ build bump happens once for every addon.
 ## Requirements
 
 - LuaJIT (the BLP decoder, the quad backend and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
-- `rsvg-convert` (librsvg) for PNG proof, ImageMagick for `.tga`/`.blp` textures
-- FreeType (`libfreetype.so.6`) for the quad backend and the text measurer; librsvg and ImageMagick already pull it in
+- ImageMagick for `.tga`/`.blp` textures and atlas crops
+
+`wowproof` paints with one of two backends:
+
+| Backend | Selected by | Needs |
+| --- | --- | --- |
+| `quads` | default | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick (PNG decode and write) |
+| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `rsvg-convert` (librsvg) and fontconfig for PNG proof |
+
+Without LuaJIT or FreeType, `wowproof` warns once and uses `svg`. The `svg`
+backend gets no new features and goes away in the next minor release (see
+`docs/research/raster-backend.md`). ImageMagick and librsvg already pull in
+FreeType.
 
 ## Running the specs
 
@@ -99,9 +110,11 @@ Mock.Advance(2.5)
   start and end delays, smoothing, `REPEAT` and `BOUNCE`, reverse play,
   `Pause`, `Finish` and `SetToFinalAlpha`, with `OnPlay`, `OnUpdate`,
   `OnLoop`, `OnPause`, `OnStop` and `OnFinished` on time. Alpha, Translation,
-  Scale and FlipBook change what the proof draws; Rotation only sets state
-  (`Mock.AnimationState(region)`). Like the client, `GetRect` and anchors
-  ignore animations, and children move and scale with their parent.
+  Scale, Rotation and FlipBook change what the proof draws
+  (`Mock.AnimationState(region)`). Rotation turns a texture's or line's own
+  quad counterclockwise around its origin, on the quad backend. Like the
+  client, `GetRect` and anchors ignore animations, and children move and
+  scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
 - Font strings measure their text with `wowproof.text`, the measurer the
@@ -346,12 +359,15 @@ and 2 on a usage or config error. An unknown name prints the scenario list.
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas exports. Generated from it:
+UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
 - `clientdata/atlases/forever-<build>.lua`, an atlas table
   (`scripts/atlas_catalog.py`)
+- `clientdata/globals/forever-<build>.lua`, the GlobalColor table and the
+  GlobalStrings (`scripts/global_tables.py`). `Mock.Install` defines the
+  strings as globals and answers `C_UIColor.GetColors()` from the colours.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock and its fixtures use. Hosts keep their
@@ -359,6 +375,18 @@ own pinned subset, generated from the names their Lua uses:
 
 ```sh
 python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' --output tests/proof/atlases.lua
+```
+
+The game has about 26k GlobalStrings (1.9 MB), so the lib's table keeps only
+the strings wowmock, its fixtures and the Blizzard addons the mock loads use.
+A host generates its own subset the same way and adds it in its spec setup:
+
+```sh
+python3 -B .wut/scripts/global_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/globals.lua
+```
+
+```lua
+require("wowmock.clientdata").Add("tests/globals.lua")
 ```
 
 `bash scripts/update-client-source.sh --sync` checks out the pinned
@@ -371,15 +399,16 @@ the API contract spec then regenerates the snapshot and compares it).
    commit of the pin's branch; `ART_REF=<sha>` also repins the art). It syncs
    `.client-source/forever`, rewrites `clientdata/forever.json`, points
    `wowmock/api.lua` at the new snapshot, regenerates the snapshot and
-   downloads the new build's atlas exports to repin and regenerate the table.
+   downloads the new build's atlas, GlobalStrings and GlobalColor exports to
+   repin and regenerate their tables.
 2. Review the snapshot diff: it is the client API change list. Fix the mock
    where `luajit wowtest/cli.lua -j` now fails.
-3. Remove the previous build's snapshot and atlas table once no addon pins a
+3. Remove the previous build's snapshot, atlas table and globals table once no addon pins a
    lib version that needs them.
 4. Commit and merge. Once the tests pass on `main`, the Release workflow tags
    the next patch version (tag a minor or major version by hand on the commit
    instead when it breaks compatibility). Each addon's Upstream workflow then
-   proposes the bump of its `.wut-version`; regenerate their atlas subsets with
+   proposes the bump of its `.wut-version`; regenerate their atlas and globals subsets with
    `--scan` where needed.
 
 ## License

@@ -303,6 +303,19 @@ local function LineCorners(ends)
 end
 Paint.LineCorners = LineCorners
 
+-- Quad corners (8 values: upper left, lower left, upper right, lower right)
+-- turned counterclockwise on screen by `radians` around (x, y).
+local function TurnCorners(corners, radians, x, y)
+	local cos, sin = math.cos(radians), math.sin(radians)
+	local turned = {}
+	for index = 1, 8, 2 do
+		local dx, dy = corners[index] - x, corners[index + 1] - y
+		turned[index], turned[index + 1] = x + dx * cos + dy * sin, y - dx * sin + dy * cos
+	end
+	return turned
+end
+Paint.TurnCorners = TurnCorners
+
 -- Corner colours (upper left, lower left, upper right, lower right) of a
 -- gradient: like SetGradient, horizontal runs left to right, vertical bottom to top.
 local function GradientCorners(from, to, vertical)
@@ -384,6 +397,12 @@ function Context:DrawTexture(region, rect, alpha)
 		local ends = self.layout:LineEnds(region)
 		corners = ends and LineCorners(ends)
 		if not corners then return end
+	end
+	-- A Rotation animation turns the region's quad, not its texture coordinates.
+	local radians, x, y = self.layout:Rotation(region)
+	if radians then
+		local left, top, right, bottom = rect.left, rect.top, rect.left + rect.width, rect.top + rect.height
+		corners = TurnCorners(corners or { left, top, left, bottom, right, top, right, bottom }, radians, x, y)
 	end
 	-- Like the client, an empty file path draws nothing (Titan's bar backdrop).
 	local empty = texture.file == ""
@@ -632,6 +651,9 @@ function Context:DrawModel(region, rect, alpha)
 	self:EndGroup()
 end
 
+-- The SVG backend draws no cooldowns; the quad backend does.
+function Context:DrawCooldown() end
+
 function Context:DrawBar(region, alpha)
 	local bar = self.adapter.Bar(region)
 	local fill = bar and self.layout:FillRect(region)
@@ -858,6 +880,8 @@ function Paint.Render(options)
 			context:DrawText(entry.region, entry.rect, entry.alpha)
 		elseif Scene.IsModel(adapter, entry.region) then
 			context:DrawModel(entry.region, entry.rect, entry.alpha)
+		elseif kind == "Cooldown" then
+			context:DrawCooldown(entry.region, entry.rect, entry.alpha)
 		elseif not adapter.FillOf and not Scene.IsRegion(adapter, entry.region) then
 			context:DrawBar(entry.region, entry.alpha)
 		end

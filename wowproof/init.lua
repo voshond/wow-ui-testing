@@ -10,6 +10,24 @@ local Proof = {}
 Proof.__index = Proof
 Proof.Scene, Proof.Layout, Proof.Paint, Proof.Raster, Proof.Sheet, Proof.Tree = Scene, Layout, Paint, Raster, Sheet, Tree
 
+local warnedFallback = false
+
+-- "quads" (wowproof.quads and wowproof.rasterize) needs LuaJIT's ffi and
+-- FreeType; without them the proof falls back to "svg" (rsvg-convert) and
+-- warns once per process.
+local function Backend(wanted)
+	if wanted ~= "quads" then return wanted end
+	local ok, problem = pcall(require, "wowproof.glyphs")
+	if ok then return wanted end
+	if not warnedFallback then
+		warnedFallback = true
+		local reason = tostring(problem):match("^[^\n]*"):gsub(":%s*$", "")
+		io.stderr:write("wowproof: the quad backend needs LuaJIT and FreeType (libfreetype.so.6), so this run uses the svg backend: "
+			.. reason .. "\n")
+	end
+	return "svg"
+end
+
 function Proof.New(options)
 	options = options or {}
 	local assets = options.assets or {}
@@ -24,8 +42,8 @@ function Proof.New(options)
 		png = options.png ~= false,
 		title = options.title or "UI proof",
 		settle = options.settle,
-		-- "svg" (rsvg-convert) or "quads" (wowproof.quads and wowproof.rasterize, LuaJIT only).
-		backend = options.backend or os.getenv("WOWPROOF_BACKEND") or "svg",
+		-- "quads" (default) or "svg" (rsvg-convert, removed in the next minor release).
+		backend = Backend(options.backend or os.getenv("WOWPROOF_BACKEND") or "quads"),
 		entries = {},
 		images = {},
 		atlases = {},

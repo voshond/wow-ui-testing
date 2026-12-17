@@ -20,8 +20,10 @@ steps run at the end of Install / InstallUI, before the API is enforced.
 local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
+local ClientData = require("wowmock.clientdata")
 Mock.API = API
 Mock.State = State
+Mock.ClientData = ClientData
 
 local SecretMT = { __tostring = function() return "<secret>" end }
 
@@ -644,7 +646,11 @@ end
 function Methods:Play() Record(self, "Play"); self.__state.playing = true end
 function Methods:Stop() Record(self, "Stop"); self.__state.playing = false end
 function Methods:IsPlaying() return self.__state.playing == true end
-function Methods:Pause() self.__state.paused = true end
+function Methods:Pause()
+	self.__state.paused = true
+	-- A paused cooldown stops at this time (Methods:Resume).
+	self.__state.pausedAt = self.__state.pausedAt or Mock.time
+end
 -- Animation groups and animations on the mock clock (wowmock/animation.lua).
 require("wowmock.animation")(Mock)
 
@@ -1053,11 +1059,44 @@ function Methods:SetBackdropBorderColor(r, g, b, a)
 	end
 end
 
+-- Cooldown: what wowproof draws (its adapter's Cooldown). Start and duration
+-- are seconds on the mock clock; a paused cooldown shows the time it paused at.
 function Methods:SetDrawSwipe(drawSwipe) self.__state.drawSwipe = drawSwipe end
 function Methods:SetDrawEdge(drawEdge) self.__state.drawEdge = drawEdge end
 function Methods:SetDrawBling(drawBling) self.__state.drawBling = drawBling end
 function Methods:SetReverse(reverse) self.__state.reverse = reverse end
-function Methods:SetCooldown(start, duration) self.__state.cooldown = { start = start, duration = duration } end
+function Methods:SetCooldown(start, duration, modRate)
+	self.__state.cooldown = { start = start, duration = duration, modRate = modRate }
+end
+-- Cooldown:Clear, and the message frames' Clear, recorded as before.
+function Methods:Clear()
+	Record(self, "Clear")
+	self.__state.cooldown = nil
+end
+function Methods:Resume()
+	local s = self.__state
+	local cooldown = s.cooldown
+	if s.pausedAt and cooldown and type(cooldown.start) == "number" then
+		cooldown.start = cooldown.start + Mock.time - s.pausedAt
+	end
+	s.paused, s.pausedAt = false, nil
+end
+function Methods:SetPaused(paused)
+	if paused then Methods.Pause(self) else Methods.Resume(self) end
+end
+function Methods:SetSwipeColor(r, g, b, a) self.__state.swipeColor = { r, g, b, a } end
+function Methods:SetSwipeTexture(texture, r, g, b, a)
+	self.__state.swipeTexture = texture
+	if r then self.__state.swipeColor = { r, g, b, a } end
+end
+function Methods:SetEdgeTexture(texture, r, g, b, a)
+	self.__state.edgeTexture = texture
+	if r then self.__state.edgeColor = { r, g, b, a } end
+end
+function Methods:SetEdgeColor(r, g, b, a) self.__state.edgeColor = { r, g, b, a } end
+function Methods:SetEdgeScale(scale) self.__state.edgeScale = scale end
+function Methods:SetHideCountdownNumbers(hide) self.__state.hideCountdownNumbers = hide end
+function Methods:SetCountdownFont(font) self.__state.countdownFont = font end
 
 -- Slider
 -- ScrollFrame: the client lays the scroll child out at the frame's top left,
@@ -1335,23 +1374,6 @@ local ColorMT = { __index = ColorMixin }
 local function NewColor(r, g, b, a)
 	return setmetatable({ r = r, g = g, b = b, a = a or 1 }, ColorMT)
 end
-
--- C_UIColor.GetColors: { baseTag, red, green, blue } in bytes, the values
--- behind the client's long-standing *_FONT_COLOR_CODE strings.
-Mock.UI_COLORS = {
-	{ "NORMAL_FONT_COLOR", 255, 210, 0 },
-	{ "HIGHLIGHT_FONT_COLOR", 255, 255, 255 },
-	{ "RED_FONT_COLOR", 255, 32, 32 },
-	{ "GREEN_FONT_COLOR", 32, 255, 32 },
-	{ "GRAY_FONT_COLOR", 128, 128, 128 },
-	{ "DISABLED_FONT_COLOR", 128, 128, 128 },
-	{ "YELLOW_FONT_COLOR", 255, 255, 0 },
-	{ "LIGHTYELLOW_FONT_COLOR", 255, 255, 154 },
-	{ "ORANGE_FONT_COLOR", 255, 127, 63 },
-	{ "WHITE_FONT_COLOR", 255, 255, 255 },
-	{ "TOOLTIP_DEFAULT_COLOR", 255, 255, 255 },
-	{ "TOOLTIP_DEFAULT_BACKGROUND_COLOR", 23, 23, 48 },
-}
 
 -- Global aliases of the Lua libraries: Blizzard_SharedXMLBase/Compat.lua's
 -- and the engine's own (API.ENGINE_LUA).
@@ -1872,17 +1894,10 @@ function Mock.Install()
 			object:SetShadowColor(0, 0, 0, 1)
 		end
 	end
-	-- Blizzard_SharedXMLBase/Color.lua: every DB colour becomes <baseTag> and
-	-- <baseTag>_CODE.
-	_G.C_UIColor = {
-		GetColors = function()
-			local colors = {}
-			for i, entry in ipairs(Mock.UI_COLORS) do
-				colors[i] = { baseTag = entry[1], color = { r = entry[2] / 255, g = entry[3] / 255, b = entry[4] / 255, a = 1 } }
-			end
-			return colors
-		end,
-	}
+	-- The client's GlobalStrings, and its GlobalColor table: Blizzard_SharedXMLBase/Color.lua
+	-- makes every DB colour <baseTag> and <baseTag>_CODE.
+	for name, text in pairs(ClientData.Strings()) do _G[name] = text end
+	_G.C_UIColor = { GetColors = ClientData.Colors }
 	for _, dbColor in ipairs(C_UIColor.GetColors()) do
 		local color = NewColor(dbColor.color.r, dbColor.color.g, dbColor.color.b, dbColor.color.a)
 		_G[dbColor.baseTag] = color

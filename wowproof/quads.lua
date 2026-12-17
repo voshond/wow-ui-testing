@@ -92,26 +92,33 @@ end
 
 -- A filled circle sector as a fan of triangles (cooldown swipes): centre
 -- { x, y } and radius in UI units, angles in radians clockwise from 12
--- o'clock. Texture coordinates span the circle's bounding square. Edges
--- between the triangles are hard, so the fan shows no seams.
-function Context:FillWedge(center, radius, from, to, color, alpha, blend)
+-- o'clock. An image (a PNG path) multiplies the colour; its texture
+-- coordinates span uvRect (UI units), the circle's bounding square when nil.
+-- Edges between the triangles are hard, so the fan shows no seams.
+function Context:FillWedge(center, radius, from, to, color, alpha, blend, image, uvRect)
 	if radius <= 0 or from == to then return end
 	local corner = Scaled(color, alpha)
 	local steps = math.max(1, math.ceil(math.abs(to - from) / (math.pi / 32)))
 	-- A whole circle's first and last triangles share an edge too.
 	local whole = math.abs(to - from) >= 2 * math.pi - 1e-9
-	local function Point(angle)
-		local sin, cos = math.sin(angle), math.cos(angle)
-		return center.x + radius * sin, center.y - radius * cos, 0.5 + sin / 2, 0.5 - cos / 2
+	uvRect = uvRect or { left = center.x - radius, top = center.y - radius, width = 2 * radius, height = 2 * radius }
+	local function UV(x, y)
+		return (x - uvRect.left) / uvRect.width, (y - uvRect.top) / uvRect.height
 	end
+	local function Point(angle)
+		local x, y = center.x + radius * math.sin(angle), center.y - radius * math.cos(angle)
+		return x, y, UV(x, y)
+	end
+	local cu, cv = UV(center.x, center.y)
 	for step = 1, steps do
 		local x1, y1, u1, v1 = Point(from + (to - from) * (step - 1) / steps)
 		local x2, y2, u2, v2 = Point(from + (to - from) * step / steps)
 		self:Add({
 			pos = { center.x, center.y, x1, y1, x2, y2 },
-			uv = { 0.5, 0.5, u1, v1, u2, v2 },
+			uv = { cu, cv, u1, v1, u2, v2 },
 			colors = { corner, corner, corner },
 			blend = blend,
+			image = image,
 			-- Edges: centre to the step's start, the arc, its end to the centre.
 			edges = { (step > 1 or whole) and "open" or "soft", "soft", (step < steps or whole) and "closed" or "soft" },
 		})
@@ -267,8 +274,9 @@ end
 -- Like the client, a font string draws in passes: its shadow at the shadow
 -- offset, then the outline, then the glyphs. Text stays inside its region's
 -- width (with room for the shadow and outline); the line limit cuts it below.
-function Context:DrawText(region, rect, alpha)
-	local text = self.adapter.Text(region)
+-- `text` replaces the region's own Text (a cooldown's countdown).
+function Context:DrawText(region, rect, alpha, text)
+	text = text or self.adapter.Text(region)
 	if not text or text.text == nil or tostring(text.text) == "" then return end
 	local layout, effective = self:TextLayout(region, text, rect)
 	if not layout then
@@ -323,6 +331,92 @@ function Context:DrawText(region, rect, alpha)
 		end
 	end
 	self:PopClip()
+end
+
+-- Cooldowns
+
+-- CooldownFrameTemplate's swipe colour, for a cooldown without its own.
+local SWIPE_COLOR = { 0, 0, 0, 0.64 }
+-- The client's older edge art, for an edge texture that can't be loaded
+-- (the art mirror lacks CooldownFrameTemplate's). Without either, the edge is
+-- a line this share of the frame wide, in gold.
+local CLASSIC_EDGE = "Interface\\Cooldown\\edge"
+local EDGE_WIDTH, EDGE_COLOR = 1 / 16, { 1, 0.85, 0.4, 1 }
+local COUNTDOWN_FONT = { "Fonts\\FRIZQT__.TTF", 16, "OUTLINE" }
+
+-- The share of a cooldown's duration that has passed at its `now`, or nil
+-- when it has none, is cleared or has finished.
+local function CooldownShare(cooldown)
+	local start, duration = cooldown.start, cooldown.duration
+	if type(start) ~= "number" or type(duration) ~= "number" or duration <= 0 then return nil end
+	local elapsed = math.max(0, (cooldown.now - start) * (cooldown.modRate or 1))
+	if elapsed >= duration then return nil end
+	return elapsed / duration, duration - elapsed
+end
+Quads.CooldownShare = CooldownShare
+
+-- The countdown number: seconds below a minute, then minutes, hours and
+-- days, each rounded up.
+local function Countdown(remaining)
+	for _, unit in ipairs({ { 86400, "d" }, { 3600, "h" }, { 60, "m" } }) do
+		if remaining >= unit[1] then return math.ceil(remaining / unit[1]) .. unit[2] end
+	end
+	return tostring(math.ceil(remaining))
+end
+Quads.Countdown = Countdown
+
+-- A rect around the centre, (left, top, right, bottom) in UI units before
+-- turning, turned clockwise by `angle` radians: 8 corner values.
+local function TurnedCorners(center, angle, left, top, right, bottom)
+	local cos, sin = math.cos(angle), math.sin(angle)
+	local corners = {}
+	for index, corner in ipairs({ { left, top }, { left, bottom }, { right, top }, { right, bottom } }) do
+		corners[index * 2 - 1] = center.x + corner[1] * cos - corner[2] * sin
+		corners[index * 2] = center.y + corner[1] * sin + corner[2] * cos
+	end
+	return corners
+end
+
+-- Like the client: the swipe darkens what remains, clockwise from 12 o'clock
+-- behind the hand (what has passed with SetReverse); the edge is its texture
+-- on a frame-sized quad turned to the hand; the countdown number is centred.
+function Context:DrawCooldown(region, rect, alpha)
+	local cooldown = self.adapter.Cooldown and self.adapter.Cooldown(region)
+	local share, remaining
+	if cooldown then share, remaining = CooldownShare(cooldown) end
+	if not share then return end
+	local center = { x = rect.left + rect.width / 2, y = rect.top + rect.height / 2 }
+	local hand = share * 2 * math.pi
+	self:PushClip(rect)
+	if cooldown.drawSwipe then
+		local from, to = hand, 2 * math.pi
+		if cooldown.reverse then from, to = 0, hand end
+		local image = cooldown.swipeTexture and self:TextureImage({ file = cooldown.swipeTexture })
+		local radius = math.sqrt(rect.width ^ 2 + rect.height ^ 2) / 2
+		self:FillWedge(center, radius, from, to, cooldown.swipeColor or SWIPE_COLOR, alpha, nil,
+			image and image.width and image.id or nil, rect)
+	end
+	if cooldown.drawEdge then
+		local scale = cooldown.edgeScale or 1
+		local halfWidth, halfHeight = rect.width / 2 * scale, rect.height / 2 * scale
+		local image = cooldown.edgeTexture and self:TextureImage({ file = cooldown.edgeTexture })
+		if not (image and image.width) then image = self:TextureImage({ file = CLASSIC_EDGE }) end
+		if image and image.width then
+			local corners = TurnedCorners(center, hand, -halfWidth, -halfHeight, halfWidth, halfHeight)
+			local color = Scaled(cooldown.edgeColor or WHITE, alpha)
+			self:Add({ pos = corners, uv = FULL_UV, colors = { color, color, color, color }, image = image.id })
+		else
+			local half = rect.width * EDGE_WIDTH / 2
+			self:FillQuad(TurnedCorners(center, hand, -half, -halfHeight, half, 0), { cooldown.edgeColor or EDGE_COLOR }, alpha)
+		end
+	end
+	self:PopClip()
+	if not cooldown.hideCountdownNumbers then
+		local font = cooldown.countdownFont or COUNTDOWN_FONT
+		self:DrawText(region, rect, alpha, {
+			text = Countdown(remaining), font = font[1], size = font[2], flags = font[3], color = WHITE,
+		})
+	end
 end
 
 function Context:Finish(view, width, height, background)

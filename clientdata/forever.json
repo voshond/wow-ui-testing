@@ -28,6 +28,23 @@
   },
   "build": "1.60.1.71427",
   "flavor": "forever",
+  "globalExports": {
+    "format": 1,
+    "tables": {
+      "GlobalColor": {
+        "filename": "GlobalColor.1.60.1.71427.csv",
+        "rows": 337,
+        "sha256": "bd6fdb553373573adc0b0238abd9820d1353fb05eabcf3ad337f1cdecce742a6",
+        "url": "https://wago.tools/db2/GlobalColor/csv?build=1.60.1.71427&locale=enUS"
+      },
+      "GlobalStrings": {
+        "filename": "GlobalStrings.1.60.1.71427.csv",
+        "rows": 27404,
+        "sha256": "28e76f30718a174399b7f3b7bfb03111305d50da44faf45b1eb3f48e8d27b188",
+        "url": "https://wago.tools/db2/GlobalStrings/csv?build=1.60.1.71427&locale=enUS"
+      }
+    }
+  },
   "interface": 16001,
   "wowUiSource": {
     "branch": "forever",

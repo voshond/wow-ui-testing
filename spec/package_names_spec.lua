@@ -3,7 +3,7 @@ local PACKAGES = { "wowtest", "wowmock", "clientdata", "scripts" }
 
 local function Files()
 	local files = {}
-	local handle = io.popen("find " .. table.concat(PACKAGES, " ") .. " -type f -not -path 'wowmock/snapshots/*' 2>/dev/null")
+	local handle = io.popen("find " .. table.concat(PACKAGES, " ") .. " -type f -not -path 'wowmock/snapshots/*' -not -path 'clientdata/globals/*' 2>/dev/null")
 	for file in handle:lines() do files[#files + 1] = file end
 	handle:close()
 	return files
