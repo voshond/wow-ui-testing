@@ -1259,6 +1259,13 @@ function Methods:IsEventRegistered(event) return self.__state.events[event] == t
 function Mock.FireEvent(event, ...)
 	-- IsLoggedIn turns true as PLAYER_LOGIN fires.
 	if event == "PLAYER_LOGIN" then Mock.loggedIn = true end
+	-- Native aura containers follow their unit's auras before the addons hear of them.
+	if event == "UNIT_AURA" then
+		for _, obj in ipairs(registry) do
+			local s = obj.__state
+			if s.assignAuras and s.unit and s.unit:lower() == tostring(...):lower() then s.assignAuras(obj) end
+		end
+	end
 	for _, obj in ipairs(registry) do
 		if obj.__state.events[event] and obj.__state.scripts.OnEvent then
 			obj.__state.scripts.OnEvent(obj, event, ...)
@@ -1286,14 +1293,14 @@ end
 
 -- AuraContainer (Blizzard_CustomAuraContainer): groups create a batch of
 -- buttons up front through their initializeFrame, like the real frame batch does.
+-- Once the host loaded the real button template, SetUnit, UpdateAllAuras and
+-- UNIT_AURA assign the unit's auras (Mock.State) to each group's buttons.
 function Mock.DecorateAuraContainer(container)
 	local s = container.__state
 	s.groups, s.groupOrder = {}, {}
-	local function AddFrames(self, key, filter, options, count)
-		local group = { filter = filter, options = options, frames = {}, enabled = true }
-		s.groups[key] = group
-		table.insert(s.groupOrder, key)
-		for i = 1, count do
+	local function AddFrames(self, group, count)
+		local options = group.options
+		for _ = 1, count do
 			-- Blizzard's own button once the host loaded its template (README,
 			-- Aura buttons); the methods below stand in for the engine either way.
 			local button
@@ -1356,11 +1363,94 @@ function Mock.DecorateAuraContainer(container)
 				self.__state.durationText = { fontString = fs, options = options }
 				fs:SetText("")
 			end
-			group.frames[i] = button
+			group.frames[#group.frames + 1] = button
 			options.initializeFrame(button)
 		end
+	end
+	local function NewGroup(self, key, filter, options, count)
+		local group = { filter = filter, options = options, frames = {}, enabled = true }
+		s.groups[key] = group
+		table.insert(s.groupOrder, key)
+		AddFrames(self, group, count)
 		return group
 	end
+	-- Gives each enabled group's buttons the unit's matching auras in order,
+	-- up to the group's maximum, and clears the rest. Blizzard builds another
+	-- batch of buttons when a group runs out.
+	local function AssignGroup(self, group)
+		local max = group.max or group.options.maxFrameCount or math.huge
+		local auras = {}
+		if s.unit and group.enabled then
+			auras = C_UnitAuras.GetUnitAuras(s.unit, group.filter, max ~= math.huge and max or nil)
+		end
+		while #group.frames < #auras do AddFrames(self, group, 10) end
+		for index, button in ipairs(group.frames) do
+			local aura = auras[index]
+			if not aura then
+				button:ClearAuraInstance()
+			else
+				aura.auraType = AuraContainerAuraDataType.Aura
+				local _, current = button:GetAuraInstance()
+				if current and current.auraInstanceID == aura.auraInstanceID then
+					button:UpdateAuraInstance(s.unit, aura)
+				else
+					button:SetAuraInstance(s.unit, aura)
+				end
+			end
+		end
+	end
+	-- The engine's flow layout (CustomAuraContainerFlowLayoutMixin) places the
+	-- enabled groups' shown buttons by layoutIndex, then by registration, and
+	-- sizes the container to them. Slots take no part: their hosts anchor them.
+	local flow = AnchorUtil.CreateFlowLayout()
+	function flow:GetElementSize(_, element, group)
+		local width, height = element:GetSize()
+		return group.elementWidth or width, group.elementHeight or height
+	end
+	function flow:ApplyElementLayout(owner, element, anchorPoint, offsetX, offsetY)
+		element:ClearAllPoints()
+		element:SetPoint(anchorPoint, owner, anchorPoint, offsetX, offsetY)
+	end
+	function flow:OnLayoutComplete(owner, width, height) owner:SetSize(width, height) end
+	local function ApplyLayout(self)
+		local described = {}
+		for index, key in ipairs(s.groupOrder) do
+			local group = s.groups[key]
+			if group.enabled and not group.slot then
+				local options = group.layout or group.options.layout or {}
+				local elements = {}
+				for _, button in ipairs(group.frames) do
+					if button:HasAuraInstance() then elements[#elements + 1] = button end
+				end
+				described[#described + 1] = { order = options.layoutIndex or index, index = index, group = {
+					elements = elements, elementSpacing = options.elementSpacing or 0,
+					lineSpacing = options.lineSpacing or 0, groupSpacing = options.groupSpacing or 0,
+					groupLineSpacing = options.groupLineSpacing, forceNewLine = options.forceNewLine,
+					elementWidth = options.elementWidth, elementHeight = options.elementHeight,
+				} }
+			end
+		end
+		table.sort(described, function(a, b)
+			if a.order ~= b.order then return a.order < b.order end
+			return a.index < b.index
+		end)
+		local groups = {}
+		for index, description in ipairs(described) do groups[index] = description.group end
+		flow:Apply(self, groups)
+	end
+	local function AssignAuras(self)
+		local real = false
+		for _, key in ipairs(s.groupOrder) do
+			local group = s.groups[key]
+			-- The stand-in buttons have no aura display to fill.
+			if group.frames[1] and group.frames[1].SetAuraInstance then
+				AssignGroup(self, group)
+				real = true
+			end
+		end
+		if real then ApplyLayout(self) end
+	end
+	s.assignAuras = AssignAuras
 	-- Blizzard asserts AuraUtil.IsValidFilterString on every filter string.
 	local function AssertFilter(filter)
 		local known = API.Snapshot().lua.auraFilters
@@ -1372,28 +1462,39 @@ function Mock.DecorateAuraContainer(container)
 		AssertFilter(filter)
 		-- Blizzard builds a batch up front (CustomAuraContainerConstants
 		-- .FrameCreationBatchSize), whatever the group's maximum.
-		AddFrames(self, key, filter, options, 10)
+		NewGroup(self, key, filter, options, 10)
+		AssignAuras(self)
 		-- Groups resize the container: Blizzard forbids untrusted layout
 		-- scripts on it and on everything depending on its geometry.
 		s.layoutAspect = true
 	end
-	function container:SetAuraGroupEnabled(key, enabled) s.groups[key].enabled = enabled end
-	function container:SetAuraGroupFilterString(key, filter) AssertFilter(filter); s.groups[key].filter = filter end
-	function container:SetAuraGroupMaxFrameCount(key, max) s.groups[key].max = max end
-	function container:SetAuraGroupLayout(key, layout) s.groups[key].layout = layout end
+	function container:SetAuraGroupEnabled(key, enabled) s.groups[key].enabled = enabled; AssignAuras(self) end
+	function container:SetAuraGroupFilterString(key, filter)
+		AssertFilter(filter)
+		s.groups[key].filter = filter
+		AssignAuras(self)
+	end
+	function container:SetAuraGroupMaxFrameCount(key, max) s.groups[key].max = max; AssignAuras(self) end
+	function container:SetAuraGroupLayout(key, layout) s.groups[key].layout = layout; AssignAuras(self) end
 	function container:SetAuraGroupCandidateFilters(key, filters) s.groups[key].candidateFilters = filters end
 	function container:SetAuraGroupSortMethod(key, method, direction) s.groups[key].sort = { method, direction } end
 	function container:AddAuraSlot(key, filter, options)
 		assert(not InCombatLockdown(), "Native aura slots must be prepared outside combat")
 		AssertFilter(filter)
 		-- A native slot initializes exactly one button, unlike a flowing group.
-		local group = AddFrames(self, key, filter, options, 1)
+		local group = NewGroup(self, key, filter, options, 1)
+		group.max, group.slot = 1, true
 		s.slots = s.slots or {}
 		s.slots[key] = group
+		AssignAuras(self)
 		return group.frames[1]
 	end
-	function container:SetAuraSlotFilterString(key, filter) AssertFilter(filter); s.slots[key].filter = filter end
-	function container:SetAuraSlotEnabled(key, enabled) s.slots[key].enabled = enabled end
+	function container:SetAuraSlotFilterString(key, filter)
+		AssertFilter(filter)
+		s.slots[key].filter = filter
+		AssignAuras(self)
+	end
+	function container:SetAuraSlotEnabled(key, enabled) s.slots[key].enabled = enabled; AssignAuras(self) end
 	function container:SetAuraSlotCandidateFilters(key, filters) s.slots[key].candidateFilters = filters end
 	function container:GetAuraGroupFrameCount(key) return #s.groups[key].frames end
 	function container:GetAuraGroupFrame(key, index) return s.groups[key].frames[index] end
@@ -1401,9 +1502,13 @@ function Mock.DecorateAuraContainer(container)
 		assert(type(unit) == "string", "AuraContainer:SetUnit requires a string")
 		s.unit = unit
 		s.updates = (s.updates or 0) + 1
+		AssignAuras(self)
 	end
 	function container:GetUnit() return s.unit end
-	function container:UpdateAllAuras() s.updates = (s.updates or 0) + 1 end
+	function container:UpdateAllAuras()
+		s.updates = (s.updates or 0) + 1
+		AssignAuras(self)
+	end
 	function container:SetEnabled(enabled)
 		s.enabled = enabled
 		if not enabled then
@@ -1415,10 +1520,26 @@ function Mock.DecorateAuraContainer(container)
 		end
 	end
 	function container:IsEnabled() return s.enabled == true end
-	function container:SetFlowLayoutAnchorPoint(point) s.flowAnchor = point end
-	function container:SetFlowLayoutAxis(axis) s.flowAxis = axis end
-	function container:SetFlowLayoutGrowthDirection(x, y) s.growth = { x, y } end
-	function container:SetFlowLayoutMaximumLineSize(size) s.lineSize = size end
+	function container:SetFlowLayoutAnchorPoint(point)
+		s.flowAnchor = point
+		flow:SetAnchorPoint(point)
+		AssignAuras(self)
+	end
+	function container:SetFlowLayoutAxis(axis)
+		s.flowAxis = axis
+		flow:SetLayoutAxis(axis)
+		AssignAuras(self)
+	end
+	function container:SetFlowLayoutGrowthDirection(x, y)
+		s.growth = { x, y }
+		flow:SetGrowthDirection(x, y)
+		AssignAuras(self)
+	end
+	function container:SetFlowLayoutMaximumLineSize(size)
+		s.lineSize = size
+		flow:SetMaximumLineSize(size or math.huge)
+		AssignAuras(self)
+	end
 end
 
 -- Other API ---------------------------------------------------------------------

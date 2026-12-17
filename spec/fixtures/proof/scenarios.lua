@@ -1,4 +1,7 @@
 local Helpers = require("spec.mock.helpers")
+local Blizzard = require("wowmock.blizzard")
+
+local Mock = Helpers.Mock
 
 -- A panel with a bar that fills on a timer, a label an OnUpdate script
 -- counts up, a stretched texture whose stored size the anchors override, and
@@ -64,6 +67,36 @@ local function Pulse()
 	return badge
 end
 
+-- Blizzard's aura button template and a native aura container showing the
+-- player's buffs: icons with cooldown swipes that fill as --at moves on.
+local function Auras()
+	Helpers.LoadSample()
+	Blizzard.Load("Blizzard_PrivateAurasUI", { files = { "Shared/PrivateAurasTooltip.lua" } })
+	Blizzard.Load("Blizzard_AuraContainer", { files = {
+		"Blizzard_AuraContainerShared.lua", "Blizzard_AuraContainerUtil.lua",
+		"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml",
+		"Blizzard_CustomAuraButton.lua", "Blizzard_CustomAuraButton.xml",
+	} })
+	for _, duration in ipairs({ 4, 8, 16 }) do Mock.State.AddAura("player", { duration = duration }) end
+	local container = CreateFrame("AuraContainer", "FixtureAuras", UIParent, "CustomAuraContainerTemplate")
+	container:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 20, -20)
+	container:AddAuraGroup("buffs", "HELPFUL", {
+		layout = { elementSpacing = 4 },
+		initializeFrame = function(button)
+			button:SetSize(32, 32)
+			local icon = button:CreateTexture(nil, "ARTWORK")
+			icon:SetAllPoints()
+			button:SetIcon(icon)
+			local cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+			cooldown:SetAllPoints()
+			cooldown:SetHideCountdownNumbers(true)
+			button:SetDurationCooldown(cooldown)
+		end,
+	})
+	container:SetUnit("player")
+	return container
+end
+
 return {
 	{ name = "panel", build = Panel },
 	{ name = "panel-wide", build = function()
@@ -72,4 +105,5 @@ return {
 		return panel
 	end },
 	{ name = "pulse", build = Pulse },
+	{ name = "auras", build = Auras },
 }
