@@ -614,6 +614,18 @@ function Methods:GetCenter()
 	if left then return left + width / 2, bottom + height / 2 end
 end
 function Methods:IsProtected() return self.__state.protected == true end
+-- Secret and forbidden aspects (Enum.SecretAspect, Enum.ForbiddenAspect
+-- flags) are kept, not enforced. No mock object is explicitly forbidden.
+function Methods:AddSecretAspect(aspect)
+	self.__state.secretAspects = Mock.BIT.bor(self.__state.secretAspects or 0, aspect)
+end
+function Methods:HasSecretAspect(aspect)
+	return Mock.BIT.band(self.__state.secretAspects or 0, aspect) ~= 0
+end
+function Methods:AddForbiddenAspects(aspects)
+	self.__state.forbiddenAspects = Mock.BIT.bor(self.__state.forbiddenAspects or 0, aspects)
+end
+function Methods:IsForbidden() return false end
 function Methods:SetAttribute(name, value)
 	self.__state.attributes = self.__state.attributes or {}
 	local previous = self.__state.attributes[name]
@@ -794,6 +806,11 @@ function Methods:SetTimeFromEnd(finish, length)
 end
 function Methods:SetTimeSpan(start, finish)
 	self.__state.start, self.__state.length = start, finish - start
+end
+function Methods:IsZero()
+	local length = self.__state.length
+	if Mock.IsSecret(length) then length = length.secretValue end
+	return (length or 0) == 0
 end
 
 -- Texture
@@ -1087,6 +1104,15 @@ function Methods:SetEdgeTexture(texture, r, g, b, a)
 end
 function Methods:SetEdgeColor(r, g, b, a) self.__state.edgeColor = { r, g, b, a } end
 function Methods:SetEdgeScale(scale) self.__state.edgeScale = scale end
+-- A duration object's span; a zero one clears the cooldown when `clearIfZero`.
+function Methods:SetCooldownFromDurationObject(duration, clearIfZero)
+	if Methods.IsZero(duration) then
+		if clearIfZero then self.__state.cooldown = nil end
+		return
+	end
+	local span = duration.__state
+	self.__state.cooldown = { start = span.start, duration = span.length, modRate = 1 }
+end
 function Methods:SetHideCountdownNumbers(hide) self.__state.hideCountdownNumbers = hide end
 function Methods:SetCountdownFont(font) self.__state.countdownFont = font end
 
@@ -1219,8 +1245,6 @@ function Mock.FireEvent(event, ...)
 	end
 end
 
--- AuraContainer (Blizzard_CustomAuraContainer): groups create two buttons up
--- front through their initializeFrame, like the real frame batch does.
 -- Blizzard_SharedXML ScrollingEditBoxTemplate (ScrollingEditBoxMixin): a
 -- multi-line EditBox in a ScrollBox. Only the mixin methods we use.
 function Mock.DecorateScrollingEditBox(frame)
@@ -1239,6 +1263,8 @@ function Mock.DecorateScrollingEditBox(frame)
 	function frame:ClearFocus() editBox:ClearFocus() end
 end
 
+-- AuraContainer (Blizzard_CustomAuraContainer): groups create a batch of
+-- buttons up front through their initializeFrame, like the real frame batch does.
 function Mock.DecorateAuraContainer(container)
 	local s = container.__state
 	s.groups, s.groupOrder = {}, {}
@@ -1247,8 +1273,15 @@ function Mock.DecorateAuraContainer(container)
 		s.groups[key] = group
 		table.insert(s.groupOrder, key)
 		for i = 1, count do
-			local button = NewObject("Button", self)
-			button.__state.template = "CustomAuraButtonTemplate"
+			-- Blizzard's own button once the host loaded its template (README,
+			-- Aura buttons); the methods below stand in for the engine either way.
+			local button
+			if Mock.intrinsics.AuraButton and Mock.templates.CustomAuraButtonTemplate then
+				button = CreateFrame("AuraButton", nil, self, "CustomAuraButtonTemplate")
+			else
+				button = NewObject("Button", self)
+				button.__state.template = "CustomAuraButtonTemplate"
+			end
 			button.__state.auraRestricted = true
 			button.__state.dispelTextures = {}
 			button.__state.auraAssignedAnimations = {}
@@ -1835,6 +1868,9 @@ local function InstallClientGlobals()
 	-- Blizzard_FrameXMLBase/Constants.lua. Blizzard_SharedXML/ClassColors.lua
 	-- builds RAID_CLASS_COLORS from C_ClassColor.
 	_G.LOCALIZED_CLASS_NAMES_MALE, _G.LOCALIZED_CLASS_NAMES_FEMALE = {}, {}
+	-- More of it, read by Blizzard_AuraContainer.
+	_G.INVSLOT_MAINHAND, _G.INVSLOT_OFFHAND, _G.INVSLOT_RANGED = 16, 17, 18
+	_G.QUESTION_MARK_ICON = "INTERFACE\\ICONS\\INV_MISC_QUESTIONMARK.BLP"
 	for _, class in pairs(CLASSES) do
 		LOCALIZED_CLASS_NAMES_MALE[class[2]] = class[1]
 		LOCALIZED_CLASS_NAMES_FEMALE[class[2]] = class[1]
@@ -1927,6 +1963,25 @@ function Mock.Install()
 		end,
 		NewTicker = NewTicker,
 		NewTimer = function(seconds, callback) return NewTicker(seconds, callback, 1) end,
+		-- Signals call `callback(key)` once the clock reaches their time. The
+		-- client owns these timers, so they wait in Mock.blizzardTimers.
+		NewTimedSignalMap = function(callback)
+			local map, times = NewObject("TimedSignalMap"), {}
+			function map:SignalAt(key, time)
+				times[key] = time
+				Schedule(math.max(0, time - Mock.time), function()
+					if times[key] ~= time then return end
+					times[key] = nil
+					callback(key)
+				end, "blizzardTimers")
+			end
+			function map:SignalAfter(key, seconds) self:SignalAt(key, Mock.time + seconds) end
+			function map:CancelSignal(key) times[key] = nil end
+			function map:CancelAllSignals() times = {} end
+			function map:HasSignal(key) return times[key] ~= nil end
+			function map:GetSignalTime(key) return times[key] end
+			return map
+		end,
 	}
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
 	Mock.aurasSecret = false
@@ -2072,7 +2127,11 @@ function Mock.Install()
 	_G.C_SpellBook = { IsSpellKnown = function(id) return not Mock.unknownSpells[id] end }
 	-- Mock.bigDefensives[spellID]: the client's buff classification; Forever ships none.
 	Mock.bigDefensives = { [642] = true }
-	_G.C_UnitAuras = { AuraIsBigDefensive = function(id) return Mock.bigDefensives[id] == true end }
+	_G.C_UnitAuras = {
+		AuraIsBigDefensive = function(id) return Mock.bigDefensives[id] == true end,
+		-- No aura carries duration over into a refresh: no pandemic windows.
+		GetRefreshCarryOverDuration = function() return nil end,
+	}
 	Mock.damageMeter, Mock.damageMeterSecret = {}, false
 	_G.C_DamageMeter = {
 		GetCombatSessionSourceFromType = function()

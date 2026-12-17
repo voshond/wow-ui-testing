@@ -15,7 +15,7 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   <Font>                         a font object
   virtual <AnimationGroup>       templates animation groups inherit (Mock.animationTemplates)
 
-Frames and regions get their mixin= and secureMixin= tables first. Their
+Frames and regions get their mixin=, secureMixin= and <Mixins> tables first. Their
 <Animations> become animation groups (wowmock/animation.lua). Elements
 the mock has no model for (backdrops, insets, ...) are skipped.
 ]]
@@ -153,14 +153,30 @@ local function Dimension(element)
 	return tonumber(source.attributes.x), tonumber(source.attributes.y)
 end
 
--- mixin="AMixin, BMixin" and secureMixin copy each named global table's
--- fields into the region before its content and scripts, like Mixin().
+local function CopyMixin(region, element, name, secureDelegates)
+	local mixin = rawget(_G, name)
+	if type(mixin) ~= "table" then error(element.tag .. " names no mixin " .. name, 0) end
+	for field, value in pairs(mixin) do
+		if secureDelegates and type(value) == "function" then value = Mock.SecureDelegate(value) end
+		rawset(region, field, value)
+	end
+end
+
+-- mixin="AMixin, BMixin", secureMixin and <Mixins><Mixin key="AMixin"/>
+-- copy each named global table's fields into the region before its content
+-- and scripts, like Mixin(). The mock has one table per object, so a
+-- <Mixin secureDelegates="true"> (the methods addons may call) goes last and
+-- its methods run untainted, like the client's secure delegates.
 local function ApplyMixins(region, element)
 	for _, key in ipairs({ "mixin", "secureMixin" }) do
-		for name in (element.attributes[key] or ""):gmatch("[^,%s]+") do
-			local mixin = rawget(_G, name)
-			if type(mixin) ~= "table" then error(element.tag .. " names no mixin " .. name, 0) end
-			for field, value in pairs(mixin) do rawset(region, field, value) end
+		for name in (element.attributes[key] or ""):gmatch("[^,%s]+") do CopyMixin(region, element, name) end
+	end
+	local mixins = Child(element, "Mixins")
+	for _, secureDelegates in ipairs({ false, true }) do
+		for _, mixin in ipairs(mixins and mixins.children or {}) do
+			if True(mixin.attributes.secureDelegates) == secureDelegates then
+				CopyMixin(region, element, mixin.attributes.key, secureDelegates)
+			end
 		end
 	end
 end
@@ -473,31 +489,37 @@ end
 -- Loading -----------------------------------------------------------------------
 
 -- Runs a parsed <Ui> document. `load(path)` loads a <Script>/<Include> file.
+-- A <ScopedModifier> (forbidden, hideFromGlobalEnv, ...) loads its elements
+-- as if they stood in its place.
 function Xml.Load(document, path, load)
 	local dir = path:match("^(.*)/[^/]+$") or "."
-	local ui = Child(document, "Ui") or document
-	for _, element in ipairs(ui.children) do
-		local attributes = element.attributes
-		if (element.tag == "Script" or element.tag == "Include") and attributes.file then
-			load(dir .. "/" .. attributes.file:gsub("\\", "/"))
-		elseif element.tag == "Script" and element.text then
-			assert(loadstring(element.text, "@" .. path))()
-		elseif element.tag == "Font" and attributes.name and not True(attributes.virtual) then
-			CreateFontElement(element)
-		elseif element.tag == "AnimationGroup" and True(attributes.virtual) and attributes.name then
-			Mock.animationTemplates[attributes.name] = function(group) BuildAnimationGroup(group, element, path) end
-		elseif REGION_TAGS[element.tag] and True(attributes.virtual) and attributes.name then
-			Mock.regionTemplates[attributes.name] = function(region) BuildRegion(region, element, path) end
-		elseif Xml.IsFrameTag(element.tag) then
-			if True(attributes.intrinsic) then
-				RegisterIntrinsic(element, path)
-			elseif True(attributes.virtual) then
-				RegisterTemplate(element, path)
-			else
-				CreateFrameElement(element, nil, path)
+	local function LoadElements(elements)
+		for _, element in ipairs(elements) do
+			local attributes = element.attributes
+			if element.tag == "ScopedModifier" then
+				LoadElements(element.children)
+			elseif (element.tag == "Script" or element.tag == "Include") and attributes.file then
+				load(dir .. "/" .. attributes.file:gsub("\\", "/"))
+			elseif element.tag == "Script" and element.text then
+				assert(loadstring(element.text, "@" .. path))()
+			elseif element.tag == "Font" and attributes.name and not True(attributes.virtual) then
+				CreateFontElement(element)
+			elseif element.tag == "AnimationGroup" and True(attributes.virtual) and attributes.name then
+				Mock.animationTemplates[attributes.name] = function(group) BuildAnimationGroup(group, element, path) end
+			elseif REGION_TAGS[element.tag] and True(attributes.virtual) and attributes.name then
+				Mock.regionTemplates[attributes.name] = function(region) BuildRegion(region, element, path) end
+			elseif Xml.IsFrameTag(element.tag) then
+				if True(attributes.intrinsic) then
+					RegisterIntrinsic(element, path)
+				elseif True(attributes.virtual) then
+					RegisterTemplate(element, path)
+				else
+					CreateFrameElement(element, nil, path)
+				end
 			end
 		end
 	end
+	LoadElements((Child(document, "Ui") or document).children)
 end
 
 return Xml
