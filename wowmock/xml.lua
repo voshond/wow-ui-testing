@@ -7,7 +7,7 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   virtual frames                 templates CreateFrame can inherit (Mock.templates)
   intrinsic frames               frame types CreateFrame and XML tags can name
                                  (Mock.intrinsics), on their base type's object
-  virtual <Texture>, <FontString>, <Line>
+  virtual <Texture>, <FontString>, <Line>, <MaskTexture>
                                  templates regions inherit (Mock.regionTemplates)
   other frames                   created with their size, anchors, layers, special
                                  textures, child frames, key values and scripts;
@@ -16,7 +16,8 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   virtual <AnimationGroup>       templates animation groups inherit (Mock.animationTemplates)
 
 Frames and regions get their mixin=, secureMixin= and <Mixins> tables first. Their
-<Animations> become animation groups (wowmock/animation.lua). Elements
+<Animations> become animation groups (wowmock/animation.lua). A <MaskTexture>
+masks the textures its <MaskedTextures> name once their frame is built. Elements
 the mock has no model for (backdrops, insets, ...) are skipped.
 ]]
 local Mock = require("wowmock")
@@ -91,7 +92,7 @@ function Xml.IsFrameTag(tag)
 	return Xml.FRAME_TYPES[tag] or Mock.intrinsics[tag] ~= nil
 end
 
-local REGION_TAGS = { Texture = true, FontString = true, Line = true }
+local REGION_TAGS = { Texture = true, FontString = true, Line = true, MaskTexture = true }
 
 -- Special regions a frame element declares, and the setter that takes them.
 local SLOTS = {
@@ -130,18 +131,21 @@ local function ResolveName(name, parent)
 	return (name:gsub("%$[pP]arent", ancestor.__state.name))
 end
 
+-- The region a key path names from `start`: "Icon", "$parent.Bar.Fill".
+local function FollowKey(start, key, attribute)
+	local target = start
+	for part in key:gmatch("[^.]+") do
+		if part:match("^%$[pP]arent$") then target = target.__state.parent else target = target[part] end
+		if not target then error(attribute .. " " .. key .. " names no region", 0) end
+	end
+	return target
+end
+
 -- relativeTo="$parentIcon" / "UIParent", relativeKey="$parent.Icon" / "$parent.$parent".
 local function RelativeRegion(anchor, region)
 	local parent = region.__state.parent
 	local key = anchor.attributes.relativeKey
-	if key then
-		local target = region
-		for part in key:gmatch("[^.]+") do
-			if part:match("^%$[pP]arent$") then target = target.__state.parent else target = target[part] end
-			if not target then error("relativeKey " .. key .. " names no region", 0) end
-		end
-		return target
-	end
+	if key then return FollowKey(region, key, "relativeKey") end
 	local name = anchor.attributes.relativeTo
 	if not name then return nil end
 	if name:match("^%$[pP]arent$") then return parent end
@@ -187,8 +191,14 @@ local function SetAnchor(region, anchor)
 	region:SetPoint(point, RelativeRegion(anchor, region), anchor.attributes.relativePoint or point, x or 0, y or 0)
 end
 
--- Anchors of the frame element being built that name regions not built yet.
-local pendingAnchors
+-- Work that waits until the frame element being built has all its regions
+-- and child frames: anchors that name one not built yet, and masks.
+local pending
+
+-- Runs `work` once the frame element being built is done, or now outside one.
+local function Defer(work)
+	if pending then pending[#pending + 1] = work else work() end
+end
 
 local function ApplyLayout(region, element)
 	ApplyMixins(region, element)
@@ -214,8 +224,8 @@ local function ApplyLayout(region, element)
 		local ok, err = pcall(SetAnchor, region, anchor)
 		if not ok then
 			-- A layer may anchor to a child frame the element builds later.
-			if not pendingAnchors then error(err, 0) end
-			pendingAnchors[#pendingAnchors + 1] = { region, anchor }
+			if not pending then error(err, 0) end
+			Defer(function() SetAnchor(region, anchor) end)
 		end
 	end
 end
@@ -227,10 +237,19 @@ local function Color(element)
 	return tonumber(a.r) or 0, tonumber(a.g) or 0, tonumber(a.b) or 0, tonumber(a.a) or 1
 end
 
+-- <MaskedTextures><MaskedTexture childKey="Icon"/>: the textures the mask
+-- masks, by key paths from the mask's frame ("$parent.Glow.Fog" too).
+local function AddMaskedTextures(mask, element)
+	local masked = Child(element, "MaskedTextures")
+	for _, child in ipairs(masked and masked.children or {}) do
+		FollowKey(mask.__state.parent, child.attributes.childKey, "MaskedTexture childKey"):AddMaskTexture(mask)
+	end
+end
+
 local CreateAnimations
 
--- A Texture, FontString or Line element's content built into `region`, its
--- inherited templates' first (a FontString's font object among them).
+-- A Texture, FontString, Line or MaskTexture element's content built into
+-- `region`, its inherited templates' first (a FontString's font object among them).
 local function BuildRegion(region, element, path)
 	local attributes = element.attributes
 	Mock.ApplyRegionTemplates(region, attributes.inherits)
@@ -243,8 +262,12 @@ local function BuildRegion(region, element, path)
 		if attributes.justifyV then region:SetJustifyV(attributes.justifyV) end
 		if Child(element, "Color") then region:SetTextColor(Color(element)) end
 	elseif region.__type ~= "Line" then
-		if attributes.file then region:SetTexture(attributes.file) end
+		local state = region.__state
+		if attributes.file then region:SetTexture(attributes.file, state.wrapH, state.wrapV) end
 		if attributes.atlas then region:SetAtlas(attributes.atlas, True(attributes.useAtlasSize)) end
+		-- Wrap modes hold for an atlas too, which takes none through its setter.
+		if attributes.hWrapMode then state.wrapH = attributes.hWrapMode end
+		if attributes.vWrapMode then state.wrapV = attributes.vWrapMode end
 		if attributes.horizTile then region:SetHorizTile(True(attributes.horizTile)) end
 		if attributes.vertTile then region:SetVertTile(True(attributes.vertTile)) end
 		if attributes.alphaMode then region:SetBlendMode(attributes.alphaMode) end
@@ -257,10 +280,11 @@ local function BuildRegion(region, element, path)
 		end
 	end
 	ApplyLayout(region, element)
+	if Child(element, "MaskedTextures") then Defer(function() AddMaskedTextures(region, element) end) end
 	CreateAnimations(region, element, path)
 end
 
--- A Texture, FontString or Line element on `frame`. A FontString without
+-- A Texture, FontString, Line or MaskTexture element on `frame`. A FontString without
 -- inherits takes `font` (a button's NormalFont style for its ButtonText).
 local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
 	local name = ResolveName(element.attributes.name, frame)
@@ -269,6 +293,8 @@ local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
 		region = frame:CreateFontString(name, layer, not element.attributes.inherits and font or nil)
 	elseif kind == "Line" then
 		region = frame:CreateLine(name, layer, nil, sublevel)
+	elseif kind == "MaskTexture" then
+		region = frame:CreateMaskTexture(name, layer, nil, sublevel)
 	else
 		region = frame:CreateTexture(name, layer, nil, sublevel)
 	end
@@ -398,12 +424,12 @@ local function BuildFrame(frame, element, path)
 	if attributes.frameStrata then frame:SetFrameStrata(attributes.frameStrata) end
 	if attributes.frameLevel then frame:SetFrameLevel(tonumber(attributes.frameLevel)) end
 	ApplyLayout(frame, element)
-	local outerAnchors = pendingAnchors
-	pendingAnchors = {}
+	local outer = pending
+	pending = {}
 	local layers = Child(element, "Layers")
 	for _, layer in ipairs(layers and layers.children or {}) do
 		for _, region in ipairs(layer.children) do
-			if region.tag == "Texture" or region.tag == "FontString" or region.tag == "Line" then
+			if REGION_TAGS[region.tag] then
 				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK",
 					tonumber(layer.attributes.textureSubLevel), nil, path)
 			end
@@ -435,9 +461,9 @@ local function BuildFrame(frame, element, path)
 	for _, child in ipairs(frames and frames.children or {}) do
 		if Xml.IsFrameTag(child.tag) then CreateFrameElement(child, frame, path) end
 	end
-	local waiting = pendingAnchors
-	pendingAnchors = outerAnchors
-	for _, pending in ipairs(waiting) do SetAnchor(pending[1], pending[2]) end
+	local waiting = pending
+	pending = outer
+	for _, work in ipairs(waiting) do work() end
 	CreateAnimations(frame, element, path)
 	ApplyScripts(frame, element, path)
 end
