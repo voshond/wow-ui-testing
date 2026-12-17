@@ -70,7 +70,8 @@ luajit scripts/api-snapshot.lua "$source_dir" "wowmock/snapshots/$flavor-$versio
 python3 -B scripts/atlas_catalog.py --flavor "$flavor" --update
 python3 -B scripts/global_tables.py --flavor "$flavor" --source "$source_dir" --update
 python3 -B scripts/map_tables.py --flavor "$flavor" --update
+python3 -B scripts/file_tables.py --flavor "$flavor" --update
 if [[ "$old_version" != "$version" ]]; then
-	echo "Build changed $old_version -> $version: review and remove the old snapshot, atlas, globals and map tables once nothing uses them"
+	echo "Build changed $old_version -> $version: review and remove the old snapshot, atlas, globals, map and file tables once nothing uses them"
 fi
 echo "Pinned $repository $commit ($flavor $version)"

@@ -213,6 +213,7 @@ function Proof:Render(region, options)
 		scale = scale,
 		fontFile = function(path) return self:FontFile(path) end,
 		debug = options.debug,
+		skip = options.skip,
 		background = options.background,
 		image = function(file) return self:Image(file) end,
 		file = function(path) return self:File(path) end,
@@ -231,10 +232,11 @@ function Proof:Snapshot(region, name, options)
 	Raster.MakeDir(self.outDir)
 	local base = self.outDir .. "/" .. FileName(name)
 	local entry = { name = name, quads = base .. ".quads.txt", width = info.width, height = info.height, regions = info.regions,
-		gaps = Tree.Gaps(self.adapter, region) }
+		gaps = Tree.Gaps(self.adapter, region, options.skip) }
 	if options.tree then
 		entry.tree = base .. ".tree.txt"
-		Raster.Write(entry.tree, Tree.Render(self.adapter, info.layout, region, { left = info.left, top = info.top, scale = scale }))
+		Raster.Write(entry.tree, Tree.Render(self.adapter, info.layout, region, { left = info.left, top = info.top, scale = scale },
+			options.skip))
 	end
 	Raster.Write(entry.quads, Quads.Dump(scene))
 	entry.png = Rasterize.Png(scene, scale, base .. ".png")

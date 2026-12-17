@@ -329,6 +329,30 @@ ObjectMT.__index = function(obj, key)
 	return Wrapped(key)
 end
 
+-- The client's getmetatable(frame) gives a metatable whose __index is a table
+-- of methods, and Blizzard_Menu's Compositor indexes it. The mock's __index is
+-- a function, so getmetatable answers with this view of it (each method
+-- checked when called), and setmetatable with the view puts ObjectMT back.
+local rawGetMetatable, rawSetMetatable = getmetatable, setmetatable
+local ClientMT = {
+	__index = rawSetMetatable({}, {
+		__index = function(_, key)
+			if type(key) == "string" and key:find("^%u") then return Wrapped(key) end
+		end,
+	}),
+}
+Mock.ClientMT = ClientMT
+
+function Mock.GetMetatable(value)
+	local metatable = rawGetMetatable(value)
+	if metatable == ObjectMT then return ClientMT end
+	return metatable
+end
+
+function Mock.SetMetatable(value, metatable)
+	return rawSetMetatable(value, metatable == ClientMT and ObjectMT or metatable)
+end
+
 function Methods:GetObjectType() return self.__type end
 function Methods:IsObjectType(t)
 	local objectType = self.__type
@@ -729,12 +753,21 @@ function Methods:SetAttribute(name, value)
 	if previous ~= value then self:RunScript("OnAttributeChanged", name, value) end
 end
 function Methods:GetAttribute(name) return self.__state.attributes and self.__state.attributes[name] end
-function Methods:GetChildren()
-	local children = {}
-	for _, obj in ipairs(registry) do if obj.__state.parent == self then children[#children + 1] = obj end end
-	return unpack(children)
+-- A frame's child frames (GetChildren) or its own regions (GetRegions), in
+-- the order they were made.
+local function Kids(self, regions)
+	local kids = {}
+	for _, obj in ipairs(registry) do
+		if obj.__state.parent == self and (REGION_TYPES[obj.__type] == true) == regions then kids[#kids + 1] = obj end
+	end
+	return unpack(kids)
 end
+function Methods:GetChildren() return Kids(self, false) end
+function Methods:GetRegions() return Kids(self, true) end
 function Methods:GetFrameLevel() return self.__state.level end
+-- A frame's number (XML id=), 0 until set.
+function Methods:SetID(id) self.__state.id = id end
+function Methods:GetID() return self.__state.id or 0 end
 
 function Methods:SetAlpha(alpha)
 	assert(Mock.IsSecret(alpha) or type(alpha) == "number", "alpha must be numeric")
@@ -810,6 +843,11 @@ function Methods:CreateLine(name, layer, template, sublevel)
 	Mock.ApplyRegionTemplates(line, template)
 	return line
 end
+function Methods:SetDrawLayer(layer, sublevel)
+	self.__state.layer, self.__state.sublevel = layer, sublevel
+end
+-- Regions made without a layer draw on ARTWORK, like the client's.
+function Methods:GetDrawLayer() return self.__state.layer or "ARTWORK", self.__state.sublevel or 0 end
 function Methods:CreateFontString(name, layer, inherits)
 	local fs = NewObject("FontString", self, name)
 	fs.__state.layer = layer
@@ -941,6 +979,17 @@ function Methods:SetDesaturation(strength)
 	self.__state.desaturation = strength
 end
 function Methods:GetTexture() return self.__state.texture end
+-- The file data ID of what the texture shows: its file, or its atlas's file.
+function Methods:GetTextureFileID()
+	local texture = self.__state.texture
+	if type(texture) == "number" then return texture end
+	local atlas = type(texture) == "string" and texture:match("^atlas:(.*)$")
+	if atlas then
+		local info = C_Texture.GetAtlasInfo(atlas)
+		return info and tonumber(info.file)
+	end
+	return ClientData.FileID(texture)
+end
 -- A texture's masks, in the order they were added; each adds once.
 function Methods:AddMaskTexture(mask)
 	local masks = self.__state.masks or {}
@@ -1020,6 +1069,15 @@ function Methods:SetText(text)
 	self.__state.text = text
 	local fs = ButtonFontString(self)
 	if fs then fs.__state.text = text end
+end
+-- A button's text size is its font string's (0 without one).
+function Methods:GetTextWidth()
+	local fs = ButtonFontString(self)
+	return fs and Methods.GetStringWidth(fs) or 0
+end
+function Methods:GetTextHeight()
+	local fs = ButtonFontString(self)
+	return fs and Methods.GetStringHeight(fs) or 0
 end
 function Methods:SetFontObject(font) self.__state.fontObject = font end
 function Methods:SetFormattedText(fmt, ...)
@@ -1134,6 +1192,11 @@ function Methods:GetStringHeight()
 	if layout then return layout.height end
 	if reason == "empty" then return 0 end
 	return FontSize(self)
+end
+-- Sets the text and sizes the font string to it.
+function Methods:SetTextToFit(text)
+	Methods.SetText(self, text)
+	Methods.SetSize(self, Methods.GetUnboundedStringWidth(self), Methods.GetStringHeight(self))
 end
 function Methods:GetNumLines()
 	local layout, reason = Measured(self)
@@ -1340,6 +1403,8 @@ function Methods:IsEventRegistered(event) return self.__state.events[event] == t
 -- GameTooltip's owner and lines (wowmock/tooltip.lua).
 require("wowmock.tooltip")(Mock)
 local Input = require("wowmock.input")(Mock)
+-- Blizzard's menus and static popups, picked and answered (wowmock/dialogs.lua).
+require("wowmock.dialogs")(Mock)
 
 function Mock.FireEvent(event, ...)
 	-- IsLoggedIn turns true as PLAYER_LOGIN fires.
@@ -2627,7 +2692,66 @@ function Mock.Install()
 		end
 		return false
 	end
+	-- The rest of the client's LuaTableExtensions that TableUtil.lua aliases
+	-- (tIndexOf, tDeleteItem, GetKeysArray, ...).
+	table.create = function() return {} end
+	table.isempty = function(t) return next(t) == nil end
+	table.indexof = function(t, value)
+		for index, field in ipairs(t) do
+			if field == value then return index end
+		end
+	end
+	table.removevalue = function(t, value)
+		local removed = 0
+		for index = #t, 1, -1 do
+			if t[index] == value then
+				table.remove(t, index)
+				removed = removed + 1
+			end
+		end
+		return removed
+	end
+	-- Moves the last entry into the gap.
+	table.removeunordered = function(t, index)
+		local size = #t
+		index = index or size
+		local value = t[index]
+		t[index], t[size] = t[size], nil
+		return value
+	end
+	table.keys = function(t)
+		local keys = {}
+		for key in pairs(t) do keys[#keys + 1] = key end
+		return keys
+	end
+	table.values = function(t)
+		local values = {}
+		for _, value in pairs(t) do values[#values + 1] = value end
+		return values
+	end
+	-- The client's math library extensions (LuaMathExtensions); MathUtil.lua
+	-- aliases them as Round, Clamp, Lerp, Saturate and Sign.
+	math.round = function(value, places)
+		local factor = 10 ^ (places or 0)
+		return math.floor(value * factor + 0.5) / factor
+	end
+	math.clamp = function(value, minimum, maximum) return math.min(math.max(value, minimum), maximum) end
+	math.saturate = function(value) return math.clamp(value, 0, 1) end
+	math.lerp = function(startValue, endValue, amount) return startValue + (endValue - startValue) * amount end
+	math.normalize = function(value, minimum, maximum)
+		return maximum == minimum and 0 or (value - minimum) / (maximum - minimum)
+	end
+	math.remap = function(value, sourceMinimum, sourceMaximum, destinationMinimum, destinationMaximum)
+		return math.lerp(destinationMinimum, destinationMaximum, math.normalize(value, sourceMinimum, sourceMaximum))
+	end
+	math.sign = function(value) return value > 0 and 1 or value < 0 and -1 or 0 end
+	-- A half-open [minimum, maximum) interval.
+	math.wrap = function(value, minimum, maximum) return minimum + (value - minimum) % (maximum - minimum) end
+	math.isnan = function(value) return value ~= value end
+	math.isinf = function(value) return value == math.huge or value == -math.huge end
+	math.isfinite = function(value) return not math.isnan(value) and not math.isinf(value) end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
+	_G.getmetatable, _G.setmetatable = Mock.GetMetatable, Mock.SetMetatable
 	_G.strsplit = StrSplit
 	_G.strjoin = string.join
 	_G.strconcat = function(...) return table.concat({ ... }) end
@@ -2637,6 +2761,7 @@ function Mock.Install()
 		return fn(...)
 	end
 	_G.securecallfunction = function(fn, ...) return fn(...) end
+	_G.securecallmethod = function(object, method, ...) return object[method](object, ...) end
 	_G.issecure = function() return untainted > 0 end
 	-- Sounds played, in order: { soundKitID, channel }. Blizzard_SharedXML's
 	-- Sound.lua makes PlaySound the same function.
@@ -2670,7 +2795,7 @@ function Mock.Install()
 	_G.AuraContainerSortMethod = { Default = 0, UnitFrameDebuff = 2, ExpirationOnly = 5 }
 	_G.AuraContainerSortDirection = { Normal = 0 }
 	InstallEnums()
-	Mock.loadedAddons, Mock.addonMemory, Mock.profilerMetrics = {}, {}, {}
+	Mock.loadedAddons, Mock.addonMemory, Mock.profilerMetrics, Mock.modules = {}, {}, {}, {}
 	Mock.profilerEnabled, Mock.memoryUpdates = false, 0
 	_G.UpdateAddOnMemoryUsage = function() Mock.memoryUpdates = Mock.memoryUpdates + 1 end
 	_G.GetAddOnMemoryUsage = function(name) return Mock.addonMemory[name] or 0 end
@@ -2735,6 +2860,8 @@ function Mock.Install()
 		return version, build, "Oct 16 2026", major * 10000 + minor * 100 + patch
 	end
 	_G.C_UIFileAsset = { IsKnownFile = function() return true end }
+	-- From the pinned file tables (wowmock/clientdata.lua); nil for a file they lack.
+	_G.GetFileIDFromPath = ClientData.FileID
 	-- Atlas metadata (AtlasInfo) from the pinned atlas table; tests may
 	-- override entries by atlas name. Unknown atlases return nil, like the client.
 	Mock.atlasInfo = {}
@@ -2833,7 +2960,8 @@ function Mock.Install()
 	end
 	-- CVars as strings, like the client. Mock.cvars[name] sets one; a CVar
 	-- nobody set reads nil, its default "".
-	Mock.cvars = {}
+	-- The client's text size setting (Blizzard_AccessibilityTemplates) is at 100%.
+	Mock.cvars = { userFontScale = "1" }
 	local function CVarText(value)
 		if type(value) == "boolean" then return value and "1" or "0" end
 		return value ~= nil and tostring(value) or nil
@@ -2879,6 +3007,17 @@ function Mock.Install()
 	_G.C_ScriptedAnimations = { GetAllScriptedAnimationEffects = function() return {} end }
 	-- Model scenes too: a scene ID finds nothing, so ModelSceneMixin draws none.
 	_G.C_ModelInfo = { GetModelSceneInfoByID = function() return nil end }
+	-- Frame pools (FrameFactory) ask what a template makes: wowmock/xml.lua answers from the XML it loaded.
+	_G.C_XMLUtil = { GetTemplateInfo = function(name) return require("wowmock.xml").TemplateInfo(name) end }
+	-- No gamepad is connected, no cinematic plays, and no font scales with
+	-- the text size setting (Blizzard_AccessibilityTemplates' TextSizeManager).
+	_G.C_GamePad = {
+		GetDeviceMappedState = function() return nil end,
+		IsEnabled = function() return false end,
+		SetAllowHoverEventsWithFreeLook = function() end,
+	}
+	_G.InCinematic = function() return false end
+	_G.GetFonts = function() return {} end
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
@@ -2898,16 +3037,6 @@ function Mock.Install()
 	local tooltipTemplate = Mock.templates.SharedTooltipTemplate and "GameTooltipTemplate"
 	_G.GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent, tooltipTemplate)
 	if rawget(_G, "setprinthandler") then setprinthandler(Chat) end
-	-- Opening a menu takes the engine's menu system: the mock keeps the
-	-- context menu's description (Mock.contextMenu) instead.
-	Mock.contextMenu = nil
-	_G.MenuUtil = rawget(_G, "MenuUtil") or {}
-	MenuUtil.CreateContextMenu = function(owner, generator)
-		local menu = NewObject("MenuDescription")
-		generator(owner, menu)
-		Mock.contextMenu = { owner = owner, menu = menu }
-		return menu
-	end
 	RunExtensions("install")
 	Mock.EnforceAPI()
 end

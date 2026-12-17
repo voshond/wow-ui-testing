@@ -27,8 +27,12 @@ BLIZZARD_ADDONS = (
     "Blizzard_SharedXMLBase", "Blizzard_SharedXML", "Blizzard_Menu", "Blizzard_Colors", "Blizzard_Fonts_Shared",
     "Blizzard_Narration", "Blizzard_HelpPlate", "Blizzard_ProjectConstants", "Blizzard_PrintHandler",
     "Blizzard_LoadLocale", "Blizzard_SharedXMLGame", "Blizzard_UIPanelTemplates", "Blizzard_GameTooltip",
-    "Blizzard_Minimap",
+    "Blizzard_Minimap", "Blizzard_GamepadSmartNavigation", "Blizzard_StaticPopup", "Blizzard_ItemButton",
+    "Blizzard_AutoComplete", "Blizzard_MoneyFrame", "Blizzard_AccessibilityTemplates", "Blizzard_GameMenuEsc",
+    "Blizzard_GamepadSharedUtility",
 )
+# Files of Blizzard addons the mock loads only in part (wowmock/blizzard.lua, DIALOG_FILES).
+BLIZZARD_FILES = ("Blizzard_StaticPopup_Game/GameDialog.*", "Blizzard_StaticPopup_Game/Mainline/GameDialog.*")
 
 
 def digest(data):
@@ -143,7 +147,7 @@ def blizzard_scan(args):
     addons = (args.source or ROOT / f".client-source/{args.flavor}").resolve() / "Interface/AddOns"
     if not addons.is_dir():
         raise ValueError(f"{addons} is missing: run bash scripts/update-client-source.sh --sync")
-    return tuple(f"{name}/**/*.{extension}" for name in BLIZZARD_ADDONS for extension in ("lua", "xml")), addons
+    return tuple(f"{name}/**/*.{extension}" for name in BLIZZARD_ADDONS for extension in ("lua", "xml")) + BLIZZARD_FILES, addons
 
 
 def parse_arguments(cache, scan_help):

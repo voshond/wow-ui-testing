@@ -1,0 +1,7 @@
+## Interface: 11508
+## Title: LintAddon
+## SavedVariables: LintAddonDB
+## SavedVariablesPerCharacter: LintAddonCharDB
+
+Core.lua
+Libs/Lib.lua

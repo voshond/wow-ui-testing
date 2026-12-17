@@ -9,6 +9,7 @@ local Assert = require("wowtest.assert")
 local Config = require("wowtest.config")
 local Filter = require("wowtest.filter")
 local Suite = require("wowtest.suite")
+local Times = require("wowtest.times")
 local Quote = Config.Quote
 
 local ok, options = pcall(Args.Parse, arg)
@@ -81,6 +82,42 @@ end
 local hostPath = {}
 for _, entry in ipairs(config.path) do hostPath[#hostPath + 1] = entry .. ";" end
 package.path = table.concat(hostPath) .. "./?.lua;./?/init.lua;" .. package.path
+
+if options.lint then
+	if not config.lint then
+		io.stderr:write(configFile .. " has no lint section (see the README, Linting globals)\n")
+		os.exit(2)
+	end
+	local Lint = require("wowtest.lint")
+	local luaCommand, tocCommand = Config.LintCommands(config)
+	local own = {}
+	for _, name in ipairs(config.lint.globals) do own[#own + 1] = name end
+	for _, toc in ipairs(ListFiles(tocCommand)) do
+		local handle = io.open(toc)
+		for _, name in ipairs(Lint.TocGlobals(handle:read("*a"))) do own[#own + 1] = name end
+		handle:close()
+	end
+	-- The client's names: the snapshot's, the frames Blizzard's XML names and
+	-- every global wowmock defines.
+	local Mock = require("wowmock")
+	local Blizzard = require("wowmock.blizzard")
+	Blizzard.Sync()
+	local known = Lint.SnapshotNames(Mock.API.Snapshot())
+	for name in pairs(Lint.XmlFrameNames(Blizzard.DEFAULT_DIR)) do known[name] = true end
+	local before = {}
+	for name in pairs(_G) do before[name] = true end
+	for _, path in ipairs(config.lint.clientdata) do Mock.ClientData.Add(path) end
+	Mock.Install()
+	Mock.InstallUI()
+	for name in pairs(_G) do
+		if not before[name] and type(name) == "string" then known[name] = true end
+	end
+	local files = ListFiles(luaCommand)
+	local problems = Lint.Check(files, { known = known, own = Lint.Matcher(own), allow = Lint.Matcher(config.lint.allow) })
+	for _, problem in ipairs(problems) do print(string.format("%s:%d: %s", problem.file, problem.line, problem.text)) end
+	print(string.format("Lint: %d files, %d problems", #files, #problems))
+	os.exit(#problems == 0 and 0 or 1, true)
+end
 
 assert = Assert.Install(assert)
 Suite.InstallDSL(_G)
@@ -169,7 +206,7 @@ if parallel then
 		order[index] = { index = index, key = key, size = handle:seek("end") }
 		handle:close()
 	end
-	table.sort(order, function(a, b) return a.size > b.size end)
+	Times.Order(order, Times.Load(Times.Path(configFile)))
 	local list = io.open(dir .. "/files", "w")
 	for _, entry in ipairs(order) do list:write(dir, "/", entry.index, ".lua ", entry.key, "\n") end
 	list:close()
@@ -208,6 +245,7 @@ end
 
 print()
 if options.times then
+	Times.Save(Times.Path(configFile), results)
 	table.sort(results, function(a, b) return a.seconds > b.seconds end)
 	-- Parallel workers run one spec file each, so their peak memory is that file's.
 	print(string.format("%8s %6s %9s %7s  %s", "seconds", "tests", "per test", "peak MB", "spec"))

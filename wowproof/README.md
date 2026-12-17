@@ -94,10 +94,13 @@ region opts out like `SetSnapToPixelGrid(false)` (the adapter's
 don't snap.
 
 Snapshot options: `pad`, `scale`, `background`, `debug` (a red border
-around each drawn region and a green dot on each of its anchor points) and
+around each drawn region and a green dot on each of its anchor points),
 `tree` (also write `<name>.tree.txt`, the frame tree with resolved rects;
-`wowproof.tree` formats it). The entry lists `gaps` when the adapter has
-`Gaps`: the unimplemented calls in the region's tree, counted by name.
+`wowproof.tree` formats it) and `skip(region)`, which returns true for a
+region to leave it and everything under it out of the picture, the tree and
+the gaps (the snapshot's own region always stays). The entry lists `gaps`
+when the adapter has `Gaps`: the unimplemented calls in the region's tree,
+counted by name.
 
 To run named scenarios and get a contact sheet with failures included, use
 `require("wowproof.runner").Run({ proof = proof, scenarios = { { name, build } }, filters = arg })`.
