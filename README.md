@@ -279,6 +279,51 @@ State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown end
   are secret while `Mock.aurasSecret` is true.
 - `State.Get(unit)` returns the stored unit for checks in specs.
 
+### World and map state
+
+`wowmock/world.lua` adds the player's place in the world to `Mock.State`.
+Positions are world coordinates as `UnitPosition` returns them: an instance
+(the client's MapID, 0 for the Eastern Kingdoms), `y` (north) and `x` (west)
+in yards. Facing is `GetPlayerFacing`'s: radians counter-clockwise from north.
+
+```lua
+State.SetPosition(0, -9464, 62)  -- Goldshire: ZONE_CHANGED_NEW_AREA, best map Elwynn Forest (1429)
+State.SetFacing(math.pi / 2)     -- west
+State.SetSpeed(7)                -- PLAYER_STARTED_MOVING; each Mock.Advance step moves the player
+Mock.Advance(2)
+local position = C_Map.GetPlayerMapPosition(1429, "player")
+```
+
+| Setter | Events |
+| --- | --- |
+| `SetPosition(instance, y, x)` | `PLAYER_ENTERING_WORLD` on another instance, `ZONE_CHANGED_NEW_AREA` on another best map |
+| `SetFacing(radians)` | none, as in the client |
+| `SetSpeed(yardsPerSecond)` | `PLAYER_STARTED_MOVING`, `PLAYER_STOPPED_MOVING`; crossing onto another map fires `ZONE_CHANGED_NEW_AREA` |
+| `SetIndoors(bool)` | `ZONE_CHANGED_INDOORS`, `MINIMAP_UPDATE_ZOOM` |
+| `SetZone(zone, subzone?)` | `ZONE_CHANGED_NEW_AREA` on a new zone, `ZONE_CHANGED` on a new subzone |
+| `SetTaxiNodes(uiMapID, nodes)` | `TAXI_NODE_STATUS_CHANGED` |
+| `SetGraveyards(uiMapID, graveyards)` | `REQUEST_CEMETERY_LIST_RESPONSE` |
+| `SetAreaPOIs(uiMapID, pois)` | `AREA_POIS_UPDATED` |
+| `SetVignettes(vignettes)` | `VIGNETTES_UPDATED` |
+| `SetExploration(uiMapID, { areaIDs, textures })` | `MAP_EXPLORATION_UPDATED` |
+| `SetQuestLines(uiMapID, questLines)` | `QUESTLINE_UPDATE` |
+
+- `UnitPosition`, `GetPlayerFacing`, `IsPlayerMoving`,
+  `IsIndoors`, `GetInstanceInfo`, the zone texts and `C_Map` (`GetMapInfo`,
+  `GetMapChildrenInfo`, `GetMapRectOnMap`, `GetBestMapForUnit`,
+  `GetPlayerMapPosition`, `GetWorldPosFromMapPos`, `GetMapPosFromWorldPos`,
+  `GetMapInfoAtPosition`, `GetAreaInfo`) answer from that state and the pinned
+  map table (Client data).
+- The best map is the smallest zone map whose world rect holds the position,
+  else its continent. The client decides by area, so where two zone rects
+  overlap, the mock can pick the other zone.
+- Moving onto another map sets the zone text to that map's area name and
+  clears the subzone. `SetZone` sets the texts until the next map change.
+- The map data lists start empty. Records are the client's structures, with
+  `position = { x, y }` on their map; a vignette also gives its `uiMapID`.
+- `Mock.Install` puts the player outdoors and standing in Stormwind City.
+  `State.GetWorld()` returns the stored position for checks in specs.
+
 Regenerate a snapshot from a wow-ui-source checkout with
 `luajit scripts/api-snapshot.lua [source dir] [output]`.
 
@@ -591,7 +636,8 @@ Steps are apart by `;` or a new line:
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
+UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment and
+AreaTable exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
@@ -600,6 +646,9 @@ UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
 - `clientdata/globals/forever-<build>.lua`, the GlobalColor table and the
   GlobalStrings (`scripts/global_tables.py`). `Mock.Install` defines the
   strings as globals and answers `C_UIColor.GetColors()` from the colours.
+- `clientdata/maps/forever-<build>.lua`, a map table: UiMaps, their
+  assignments (where each map lies in the world) and their areas
+  (`scripts/map_tables.py`). The position and `C_Map` functions read it.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock, its fixtures and the Blizzard addons
@@ -631,6 +680,19 @@ python3 -B .wut/scripts/global_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAd
 require("wowmock.clientdata").Add("tests/globals.lua")
 ```
 
+The lib's map table keeps only the maps `wowmock` and its world spec name
+(Elwynn Forest, Westfall, Stormwind City, Durotar and their parents). A host
+keeps the UiMap IDs its sources mention as numbers, with their parents, their
+assignments and their areas and subzones:
+
+```sh
+python3 -B .wut/scripts/map_tables.py --fetch --scan 'MyAddon/**/*.lua' 'tests/**/*.lua' --output tests/maps.lua
+```
+
+```lua
+require("wowmock.clientdata").Add("tests/maps.lua")
+```
+
 `bash scripts/update-client-source.sh --sync` checks out the pinned
 wow-ui-source into the gitignored `.client-source/forever` (CI does this, and
 the API contract spec then regenerates the snapshot and compares it).
@@ -643,16 +705,16 @@ on another commit.
    commit of the pin's branch; `ART_REF=<sha>` also repins the art). It syncs
    `.client-source/forever`, rewrites `clientdata/forever.json`, points
    `wowmock/api.lua` at the new snapshot, regenerates the snapshot and
-   downloads the new build's atlas, GlobalStrings and GlobalColor exports to
-   repin and regenerate their tables.
+   downloads the new build's atlas, GlobalStrings, GlobalColor and map exports
+   to repin and regenerate their tables.
 2. Review the snapshot diff: it is the client API change list. Fix the mock
    where `luajit wowtest/cli.lua -j` now fails.
-3. Remove the previous build's snapshot, atlas table and globals table once no addon pins a
+3. Remove the previous build's snapshot, atlas, globals and map tables once no addon pins a
    lib version that needs them.
 4. Commit and merge. Once the tests pass on `main`, the Release workflow tags
    the next patch version (tag a minor or major version by hand on the commit
    instead when it breaks compatibility). Each addon's Upstream workflow then
-   proposes the bump of its `.wut-version`; regenerate their atlas and globals subsets with
+   proposes the bump of its `.wut-version`; regenerate their atlas, globals and map subsets with
    `--scan` where needed.
 
 ## License
