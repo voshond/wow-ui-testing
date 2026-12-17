@@ -166,11 +166,11 @@ end
 -- Methods the mock implemented after v0.1.8 that only recorded calls before.
 -- Their calls stay recorded in __calls, so specs that read them keep working.
 local STILL_RECORDED = {}
-for name in ([[AddMaskTexture CreateMaskTexture EnableMouse EnableMouseMotion EnableMouseWheel
+for name in ([[AddDoubleLine AddLine AddMaskTexture ClearLines CreateMaskTexture EnableMouse EnableMouseMotion EnableMouseWheel
 	RemoveMaskTexture Resume SetCountdownFont SetEdgeColor SetEdgeScale SetEdgeTexture SetFillStyle
 	SetHideCountdownNumbers SetHorizTile SetIgnoreParentScale SetMaxLines SetMultiLine SetNonSpaceWrap
 	SetPaused SetRotatesTexture SetShadowColor SetShadowOffset SetSnapToPixelGrid SetSpacing SetSwipeColor
-	SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
+	SetOwner SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
 	SetTimeSpan SetVertTile SetWordWrap]]):gmatch("%a+") do
 	STILL_RECORDED[name] = true
 end
@@ -637,6 +637,15 @@ function Methods:HasSecretAspect(aspect)
 end
 function Methods:AddForbiddenAspects(aspects)
 	self.__state.forbiddenAspects = Mock.BIT.bor(self.__state.forbiddenAspects or 0, aspects)
+end
+-- The forbidden aspects a region gets from itself and its ancestors.
+function Methods:GetInheritableForbiddenAspects()
+	local aspects, obj = 0, self
+	while obj do
+		aspects = Mock.BIT.bor(aspects, obj.__state.forbiddenAspects or 0)
+		obj = obj.__state.parent
+	end
+	return aspects
 end
 function Methods:IsForbidden() return false end
 function Methods:SetAttribute(name, value)
@@ -1255,6 +1264,8 @@ function Methods:RegisterUnitEvent(event) self.__state.events[event] = true; Moc
 function Methods:UnregisterEvent(event) self.__state.events[event] = nil end
 function Methods:UnregisterAllEvents() self.__state.events = {} end
 function Methods:IsEventRegistered(event) return self.__state.events[event] == true end
+-- GameTooltip's owner and lines (wowmock/tooltip.lua).
+require("wowmock.tooltip")(Mock)
 
 function Mock.FireEvent(event, ...)
 	-- IsLoggedIn turns true as PLAYER_LOGIN fires.
@@ -2145,6 +2156,14 @@ function Mock.Install()
 
 	_G.Secret = Mock.Secret
 	_G.issecretvalue = Mock.IsSecret
+	-- Secure code may read every value; addon code no secret one.
+	_G.canaccessallvalues = function(...)
+		if untainted > 0 then return true end
+		for i = 1, select("#", ...) do
+			if Mock.IsSecret((select(i, ...))) then return false end
+		end
+		return true
+	end
 
 	_G.CreateFrame = function(frameType, name, parent, template)
 		local obj, templated = Mock.NewFrame(frameType, name, parent, template)
@@ -2433,6 +2452,8 @@ function Mock.Install()
 	_G.UnitFrame_OnEnter = function() end
 	_G.UnitFrame_OnLeave = function() end
 	_G.InCombatLockdown = function() return Mock.inCombat == true end
+	-- No mock object is forbidden, so any caller may use its protected functions.
+	_G.C_RestrictedActions = { CheckAllowProtectedFunctions = function() return true end }
 	Mock.inCombat = false
 	_G.FAILED = "Failed"
 

@@ -119,7 +119,13 @@ Mock.Advance(2.5)
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
-  `Mock.API.UseSnapshot(path)` switches builds.
+  `Mock.API.UseSnapshot(path)` switches builds. GameTooltip's engine methods
+  that the client's documentation leaves out (`SetOwner`, `AddLine`,
+  `NumLines`, ...) are listed in `Mock.API.UNDOCUMENTED`.
+- A `GameTooltip` keeps its owner and lines (`wowmock/tooltip.lua`):
+  `SetOwner` places it by its anchor type and clears it, each line shows on
+  its `TextLeftN` and `TextRightN` font strings, the tooltip sizes itself to
+  them, and `Hide` drops the owner. Lines do not wrap.
 - `Mock.RunTimers()` runs every pending `C_Timer` callback at once
   (`After`, `NewTimer`, and one tick of each `NewTicker`). Timers Blizzard's
   own code starts while the mock loads it (`SmoothStatusBar.lua`'s ticker) wait
@@ -179,9 +185,11 @@ aura buttons loads their files from the pinned source after `Mock.Install()`:
 local Blizzard = require("wowmock.blizzard")
 
 Blizzard.Load("Blizzard_PrivateAurasUI", { files = { "Shared/PrivateAurasTooltip.lua" } })
+Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
+Blizzard.Load("Blizzard_GameTooltip", { files = { "GameTooltip.lua" } })
 Blizzard.Load("Blizzard_AuraContainer", { files = {
 	"Blizzard_AuraContainerShared.lua", "Blizzard_AuraContainerUtil.lua",
-	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml",
+	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml", "Blizzard_AuraButtonTooltip.xml",
 	"Blizzard_CustomAuraButton.lua", "Blizzard_CustomAuraButton.xml",
 } })
 ```
@@ -205,9 +213,15 @@ Blizzard.Load("Blizzard_AuraContainer", { files = {
   and its stand-ins for the dispel, count and duration text methods stay on
   top of Blizzard's. The fixture scenario `auras` draws such a container:
   `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua auras --at 3`.
+- `Mock.SetHovered(button)` on a button with an aura shows Blizzard's
+  `AuraButtonTooltip` (`GameTooltipDataMixin`), owned by the button and at its
+  tooltip anchor. Its lines come from the mock's `C_TooltipInfo`: the aura's
+  name in white, then its description (`description` on the aura, else
+  `Mock.spells[spellId].description`). The client's time-left line and other
+  spell lines are not modelled. An aura the unit does not have in `Mock.State`
+  keeps the tooltip hidden.
 - The mock opens no pandemic windows
-  (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil) and has no aura
-  tooltip yet: hovering a button with an aura raises an error.
+  (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil).
 
 ### Game state
 

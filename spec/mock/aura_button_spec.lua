@@ -8,7 +8,7 @@ local Quads = require("wowproof.quads")
 
 local AURA_BUTTON_FILES = {
 	"Blizzard_AuraContainerShared.lua", "Blizzard_AuraContainerUtil.lua",
-	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml",
+	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml", "Blizzard_AuraButtonTooltip.xml",
 	"Blizzard_CustomAuraButton.lua", "Blizzard_CustomAuraButton.xml",
 }
 
@@ -19,6 +19,8 @@ describe("wowmock Blizzard aura buttons", function()
 		Mock.Install()
 		Mock.InstallUI()
 		Blizzard.Load("Blizzard_PrivateAurasUI", { files = { "Shared/PrivateAurasTooltip.lua" } })
+		Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
+		Blizzard.Load("Blizzard_GameTooltip", { files = { "GameTooltip.lua" } })
 		Blizzard.Load("Blizzard_AuraContainer", { files = AURA_BUTTON_FILES })
 		adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
 	end)
@@ -106,6 +108,40 @@ describe("wowmock Blizzard aura buttons", function()
 			if #quad.pos == 6 and quad.colors[1][4] > 0 then swipe = swipe + 1 end
 		end
 		assert.is_true(swipe >= 48, "swipe triangles: " .. swipe)
+	end)
+
+	it("shows Blizzard's aura tooltip with the unit's aura while the button is hovered", function()
+		local renew = Mock.State.AddAura("player", { name = "Renew", spellId = 139, duration = 15 })
+		Mock.spells[139] = { name = "Renew", description = "Heals the target over 15 sec." }
+		local button, icon = Button()
+		button:SetIcon(icon)
+		button:SetAuraInstance("player", Aura({ auraInstanceID = renew }))
+		local tooltip = AuraContainerUtil.GetDefaultTooltip()
+		assert.equals("GameTooltip", tooltip:GetObjectType())
+		assert.equals(GameTooltipDataMixin.SetUnitAuraByAuraInstanceID, tooltip.SetUnitAuraByAuraInstanceID)
+		assert.is_false(tooltip:IsShown())
+
+		Mock.SetHovered(button)
+		assert.is_true(tooltip:IsShown())
+		assert.is_true(tooltip:IsOwned(button))
+		assert.equals("ANCHOR_BOTTOMLEFT", tooltip:GetAnchorType())
+		assert.same({ "TOPRIGHT", button, "BOTTOMLEFT", 0, 0 }, { tooltip:GetPoint(1) })
+		assert.equals(2, tooltip:NumLines())
+		assert.equals("Renew", tooltip.TextLeft1:GetText())
+		assert.same({ 1, 1, 1 }, { unpack(tooltip.TextLeft1.__state.textColor, 1, 3) })
+		assert.equals("Heals the target over 15 sec.", tooltip.TextLeft2:GetText())
+		assert.is_true(tooltip:GetWidth() > tooltip.TextLeft2:GetStringWidth())
+
+		Mock.SetHovered(button, false)
+		assert.is_false(tooltip:IsShown())
+		assert.is_nil(tooltip:GetOwner())
+	end)
+
+	it("keeps the tooltip hidden for an aura the unit does not have", function()
+		local button = Button()
+		button:SetAuraInstance("player", Aura({ auraInstanceID = 42 }))
+		Mock.SetHovered(button)
+		assert.is_false(AuraContainerUtil.GetDefaultTooltip():IsShown())
 	end)
 
 	it("lets a native aura container's buttons use the template once it is loaded", function()
