@@ -7,7 +7,7 @@ Scene.REQUIRED = {
 	"Texture", "Bar", "Text",
 }
 
-Scene.OPTIONAL = { "FillOf", "ClipsChildren", "Model", "Key", "Gaps" }
+Scene.OPTIONAL = { "FillOf", "ClipsChildren", "Model", "Key", "Gaps", "NamedColor" }
 
 Scene.SOLID_FILES = {
 	["interface\\buttons\\white8x8"] = true,

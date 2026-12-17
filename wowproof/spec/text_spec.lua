@@ -1,4 +1,5 @@
 local Text = require("wowproof.text")
+local Markup = require("wowproof.markup")
 local GameFonts = require("wowproof.sources.game_fonts")
 
 local fonts = GameFonts.Default()
@@ -21,6 +22,18 @@ describe("wowproof text", function()
 		assert.equals(dir .. "/fonts-1.2.3.4/skurri.ttf", source([[Fonts\SKURRI.TTF]]))
 		assert.is_nil(source([[Fonts\MORPHEUS.TTF]]))
 		os.execute("rm -rf " .. dir)
+	end)
+
+	it("reads ||, the |4 plural, |cn named colours, |H links and |K strings", function()
+		local white, red = { 1, 1, 1, 1 }, { 1, 0, 0, 1 }
+		assert.same({ { "a|n b\nc", white } }, Markup.Segments("a||n b|nc", white))
+		assert.same({ { "1 item, 3 items", white } }, Markup.Segments("1 |4item:items;, 3 |4item:items;", white))
+		local named = Markup.Segments("|cnRED_FONT_COLOR:Low|r ok", white, function(name)
+			return name == "RED_FONT_COLOR" and red or nil
+		end)
+		assert.same({ { "Low", red }, { " ok", white } }, named)
+		assert.same({ { "Low", white } }, Markup.Segments("|cnRED_FONT_COLOR:Low|r", white))
+		assert.same({ { "[Sword] by q12", white } }, Markup.Segments("|Hitem:123|h[Sword]|h by |Kq12|k", white))
 	end)
 
 	if not FRIZ then
@@ -114,6 +127,40 @@ describe("wowproof text", function()
 		assert.is_true(broken.numLines > 1)
 		assert.is_false(broken.truncated)
 		for _, line in ipairs(broken.lines) do assert.is_true(line.width <= 60) end
+	end)
+
+	local function Plain(line)
+		local codes = {}
+		for _, placed in ipairs(line.items) do codes[#codes + 1] = string.char(placed.item.code or 63) end
+		return table.concat(codes)
+	end
+
+	it("ends the last line in ... when the line limit cuts the text", function()
+		local layout = Layout("The quick brown fox jumps over the lazy dog.", { width = 80, maxLines = 2 })
+		local last = layout.lines[2]
+		assert.is_true(Plain(last):sub(-3) == "...", Plain(last))
+		assert.is_true(last.width <= 80)
+		assert.is_false(Plain(layout.lines[1]):find("...", 1, true) ~= nil)
+		assert.equals("Fox...", Plain(Layout("Fox|nHound", { maxLines = 1 }).lines[1]))
+	end)
+
+	it("cuts a line wider than its width to fit the ..., keeping the measured width", function()
+		local text = "The quick brown fox jumps over the lazy dog."
+		local layout = Layout(text, { width = 80, wordWrap = false })
+		local line = layout.lines[1]
+		assert.equals("...", Plain(line):sub(-3))
+		assert.is_true(line.width <= 80)
+		assert.is_true(line.width > 60)
+		assert.equals(Layout(text).width, layout.width)
+		local word = Layout("Supercalifragilisticexpialidocious", { width = 60 }).lines[1]
+		assert.equals("...", Plain(word):sub(-3))
+		assert.is_true(word.width <= 60)
+	end)
+
+	it("colours the ... like the text before it", function()
+		local layout = Layout("|cffff0000The quick brown fox jumps over the lazy dog.", { width = 80, wordWrap = false })
+		local items = layout.lines[1].items
+		assert.same({ 1, 0, 0, 1 }, items[#items].item.color)
 	end)
 
 	it("doesn't wrap a region sized to its own text", function()

@@ -164,5 +164,48 @@ describe("wowproof quads", function()
 			assert.equals(4, #result.quads)
 			assert.is_true(tops[3] > tops[1] + 5)
 		end)
+
+		it("draws the shadow first, at its offset in its colour", function()
+			frame.width, frame.height = 60, 40
+			local node = scene.Node("FontString", frame, { points = { { all = true } }, text = { text = "Ab", size = 10 } })
+			local plain = Render({ fontFile = function() return font end }).quads
+			node.text.shadow = { x = 1, y = -1, color = { 0.2, 0.2, 0.2, 0.5 } }
+			local shadowed = Render({ fontFile = function() return font end }).quads
+			assert.equals(2 * #plain, #shadowed)
+			for index, quad in ipairs(plain) do
+				local shadow, glyph = shadowed[index], shadowed[#plain + index]
+				assert.same(quad.pos, glyph.pos)
+				assert.equals(quad.pos[1] + 1, shadow.pos[1])
+				assert.equals(quad.pos[2] + 1, shadow.pos[2])
+				assert.same({ 0.2, 0.2, 0.2, 0.5 }, shadow.colors[1])
+			end
+		end)
+
+		it("strokes OUTLINE and THICKOUTLINE text under the glyphs", function()
+			frame.width, frame.height = 60, 40
+			local node = scene.Node("FontString", frame, { points = { { all = true } }, text = { text = "o", size = 20, flags = "OUTLINE" } })
+			local thin = Render({ fontFile = function() return font end }).quads
+			node.text.flags = "THICKOUTLINE"
+			local thick = Render({ fontFile = function() return font end }).quads
+			assert.equals(2, #thin)
+			assert.same({ 0, 0, 0, 1 }, thin[1].colors[1])
+			local function Width(quad) return quad.pos[5] - quad.pos[1] end
+			assert.is_true(Width(thin[1]) > Width(thin[2]))
+			assert.is_true(Width(thick[1]) > Width(thin[1]))
+			assert.same(thin[2].pos, thick[2].pos)
+		end)
+
+		it("ends a string too wide for its region in ..., inside the region", function()
+			frame.width, frame.height = 50, 20
+			scene.Node("FontString", frame, { points = { { all = true } },
+				text = { text = "The quick brown fox jumps over the lazy dog.", size = 10, wordWrap = false, justifyH = "LEFT" } })
+			local quads = Render({ fontFile = function() return font end }).quads
+			local dot = Glyphs.Glyph(Glyphs.Sized(font, 10), 46)
+			for index = #quads - 2, #quads do assert.equals(dot, quads[index].image) end
+			for _, quad in ipairs(quads) do
+				assert.is_true(quad.pos[5] <= 51)
+				assert.same({ -1, -1e6, 52, 2e6 }, { quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })
+			end
+		end)
 	end
 end)
