@@ -234,7 +234,8 @@ for name in ([[AddDoubleLine AddLine AddMaskTexture ClearLines CreateMaskTexture
 	SetPaused SetRotatesTexture SetShadowColor SetShadowOffset SetSnapToPixelGrid SetSpacing SetSwipeColor
 	SetOwner SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
 	SetTimeSpan SetVertTile SetWordWrap RegisterForClicks RegisterForDrag SetChecked SetHitRectInsets SetMovable
-	StartMoving StopMovingOrSizing SetMotionScriptsWhileDisabled SetMouseClickEnabled SetMouseMotionEnabled Click]]):gmatch("%a+") do
+	StartMoving StopMovingOrSizing SetMotionScriptsWhileDisabled SetMouseClickEnabled SetMouseMotionEnabled Click
+	SetDrawLayer SetID SetMaskTexture SetTextToFit]]):gmatch("%a+") do
 	STILL_RECORDED[name] = true
 end
 
