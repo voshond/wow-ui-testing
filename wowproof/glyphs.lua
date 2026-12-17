@@ -60,17 +60,27 @@ FT_Error FT_Set_Pixel_Sizes(FT_FaceRec *face, unsigned int width, unsigned int h
 unsigned int FT_Get_Char_Index(FT_FaceRec *face, unsigned long code);
 FT_Error FT_Load_Glyph(FT_FaceRec *face, unsigned int index, int flags);
 FT_Error FT_Get_Kerning(FT_FaceRec *face, unsigned int left, unsigned int right, unsigned int mode, FT_Vector *kerning);
+typedef struct { void *library; const void *clazz; int format; FT_Vector advance; } FT_GlyphRec;
+typedef struct { FT_GlyphRec root; int left, top; FT_Bitmap bitmap; } FT_BitmapGlyphRec;
+FT_Error FT_Stroker_New(void *library, void **stroker);
+void FT_Stroker_Set(void *stroker, FT_Fixed radius, int line_cap, int line_join, FT_Fixed miter_limit);
+FT_Error FT_Get_Glyph(FT_GlyphSlotRec *slot, FT_GlyphRec **glyph);
+FT_Error FT_Glyph_StrokeBorder(FT_GlyphRec **glyph, void *stroker, unsigned char inside, unsigned char destroy);
+FT_Error FT_Glyph_To_Bitmap(FT_GlyphRec **glyph, int render_mode, FT_Vector *origin, unsigned char destroy);
+void FT_Done_Glyph(FT_GlyphRec *glyph);
 ]])
 
 -- Debian and Ubuntu ship only the versioned name without libfreetype-dev.
 local ok, FT = pcall(ffi.load, "freetype")
 if not ok then FT = ffi.load("libfreetype.so.6") end
-local LOAD_RENDER = 4
+local LOAD_DEFAULT, LOAD_RENDER = 0, 4
+local RENDER_NORMAL = 0
+local LINECAP_ROUND, LINEJOIN_ROUND = 1, 0
 local KERNING_DEFAULT = 0
 
 local Glyphs = {}
 
-local library
+local library, stroker
 local faces = {}
 
 local function Face(path)
@@ -120,6 +130,16 @@ local function Select(sized)
 	end
 end
 
+-- An 8-bit coverage bitmap copied out of FreeType's.
+local function Copy(bitmap)
+	local width, height = tonumber(bitmap.width), tonumber(bitmap.rows)
+	local alpha = ffi.new("uint8_t[?]", math.max(width * height, 1))
+	for y = 0, height - 1 do
+		ffi.copy(alpha + y * width, bitmap.buffer + y * bitmap.pitch, width)
+	end
+	return width, height, alpha
+end
+
 -- { index, advance, left, top, width, height, alpha = uint8[width * height] }
 function Glyphs.Glyph(sized, code)
 	local glyph = sized.glyphs[code]
@@ -129,12 +149,7 @@ function Glyphs.Glyph(sized, code)
 	local index = FT.FT_Get_Char_Index(face, code)
 	if FT.FT_Load_Glyph(face, index, LOAD_RENDER) ~= 0 then index = 0 end
 	local slot = face.glyph
-	local bitmap = slot.bitmap
-	local width, height = tonumber(bitmap.width), tonumber(bitmap.rows)
-	local alpha = ffi.new("uint8_t[?]", math.max(width * height, 1))
-	for y = 0, height - 1 do
-		ffi.copy(alpha + y * width, bitmap.buffer + y * bitmap.pitch, width)
-	end
+	local width, height, alpha = Copy(slot.bitmap)
 	glyph = {
 		index = index,
 		advance = tonumber(slot.advance.x) / 64,
@@ -146,6 +161,35 @@ function Glyphs.Glyph(sized, code)
 	}
 	sized.glyphs[code] = glyph
 	return glyph
+end
+
+-- The glyph grown by a round stroke of `radius` pixels on its outside, for
+-- OUTLINE and THICKOUTLINE: { left, top, width, height, alpha }, or nil when
+-- the glyph has no outline to stroke.
+function Glyphs.Stroked(sized, glyph, radius)
+	glyph.stroked = glyph.stroked or {}
+	local stroked = glyph.stroked[radius]
+	if stroked ~= nil then return stroked or nil end
+	Select(sized)
+	local face = sized.face.ptr
+	if not stroker then
+		local handle = ffi.new("void*[1]")
+		assert(FT.FT_Stroker_New(library, handle) == 0, "wowproof: FreeType's stroker failed to start")
+		stroker = handle[0]
+	end
+	local out = ffi.new("FT_GlyphRec*[1]")
+	stroked = false
+	if FT.FT_Load_Glyph(face, glyph.index, LOAD_DEFAULT) == 0 and FT.FT_Get_Glyph(face.glyph, out) == 0 then
+		FT.FT_Stroker_Set(stroker, math.floor(radius * 64 + 0.5), LINECAP_ROUND, LINEJOIN_ROUND, 0)
+		if FT.FT_Glyph_StrokeBorder(out, stroker, 0, 1) == 0 and FT.FT_Glyph_To_Bitmap(out, RENDER_NORMAL, nil, 1) == 0 then
+			local bitmap = ffi.cast("FT_BitmapGlyphRec*", out[0])
+			local width, height, alpha = Copy(bitmap.bitmap)
+			stroked = { left = bitmap.left, top = bitmap.top, width = width, height = height, alpha = alpha }
+		end
+		FT.FT_Done_Glyph(out[0])
+	end
+	glyph.stroked[radius] = stroked
+	return stroked or nil
 end
 
 local kerning = ffi.new("FT_Vector")
