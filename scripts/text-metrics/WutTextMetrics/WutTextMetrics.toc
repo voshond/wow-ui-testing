@@ -1,0 +1,6 @@
+## Interface: 16001, 11508, 20505, 38002, 50503, 120001
+## Title: WutTextMetrics
+## Notes: Records font string metrics for wow-ui-testing's text measurer. Delete it after one run.
+## SavedVariables: WutTextMetricsDB
+
+WutTextMetrics.lua

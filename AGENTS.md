@@ -6,9 +6,11 @@
   one does. Generated snapshots (`wowmock/snapshots/`) are exempt: they hold
   Blizzard's own identifiers (`EditModeUnitFrameSystemMixin`), so check with
   `grep -ri --exclude-dir=snapshots ...`.
-- Code is Lua 5.1 compatible. Only `wowproof/blp.lua` and the quad backend
-  (`wowproof/quads.lua`, `rasterize.lua`, `glyphs.lua`), and anything that
-  requires them, may use LuaJIT's ffi. Anything MagicMap loads through lupa
+- Code is Lua 5.1 compatible. Only `wowproof/blp.lua`, the quad backend
+  (`wowproof/quads.lua`, `rasterize.lua`, `glyphs.lua`) and the text measurer
+  (`wowproof/text.lua`), and anything that requires them, may use LuaJIT's ffi.
+  wowmock loads the measurer through `pcall(require, ...)` and falls back to
+  an estimate without it. Anything MagicMap loads through lupa
   (the API snapshot and its contract) must stay plain Lua 5.1.
 - Run the specs from the repository root with `luajit wowtest/cli.lua -j`
   (see `luajit wowtest/cli.lua --help` for filters).

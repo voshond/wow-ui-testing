@@ -263,6 +263,10 @@ return function(options)
 			color = Color(state.textColor) or (inherited and Color(inherited.textColor)),
 			justifyH = justifyH,
 			justifyV = justifyV,
+			wordWrap = state.wordWrap,
+			nonSpaceWrap = state.nonSpaceWrap,
+			maxLines = Plain(state.maxLines),
+			spacing = Plain(state.spacing),
 		}
 	end
 

@@ -365,7 +365,15 @@ function Methods:GetWidth() return self.__state.width end
 function Methods:GetHeight() return self.__state.height end
 function Methods:SetScale(scale) self.__state.scale = scale end
 function Methods:GetScale() return self.__state.scale or 1 end
-function Methods:GetEffectiveScale() return self.__state.scale or 1 end
+-- Like the client: the own scale times every parent's.
+function Methods:GetEffectiveScale()
+	local scale, node = 1, self
+	while type(node) == "table" and rawget(node, "__state") do
+		scale = scale * (node.__state.scale or 1)
+		node = node.__state.parent
+	end
+	return scale
+end
 
 -- Like the client, anchors accept a region's global name for the relative region.
 local function Relative(relativeTo)
@@ -743,25 +751,116 @@ function Methods:SetFormattedText(fmt, ...)
 end
 function Methods:GetText() return self.__state.text end
 function Methods:SetTextColor(r, g, b, a) self.__state.textColor = { r, g, b, a } end
--- Text width estimate: visible characters (colour codes dropped, an inline
--- texture as two) times the font size times 0.62, a little wider than the
--- sans-serif wowproof renders. Secret text keeps the old fixed 50.
-local function FontSize(region)
+-- Text metrics come from wowproof.text, the measurer the proof draws with:
+-- the real font file (Fonts\\ paths through the game font source), at
+-- Mock.textScale device pixels per UI unit times the effective scale. Without
+-- LuaJIT or a font file it falls back to visible characters times the size
+-- times 0.62 and warns once per font. Secret text keeps the old fixed 50.
+Mock.textScale = 1
+-- function(path) -> local .ttf file; nil uses the game font source.
+Mock.fontFile = nil
+
+local textMeasurer
+local function TextMeasurer()
+	if textMeasurer == nil then
+		local ok, Text = pcall(require, "wowproof.text")
+		local GameFonts = ok and require("wowproof.sources.game_fonts")
+		textMeasurer = ok and { Text = Text, fonts = GameFonts.Default() } or false
+	end
+	return textMeasurer or nil
+end
+
+local function Font(region)
 	local font = region.__state.font
-	if font and font[2] then return font[2] end
+	if font and font[1] then return font end
 	local object = region.__state.fontObject
 	if type(object) == "string" then object = rawget(_G, object) end
-	local objectFont = type(object) == "table" and rawget(object, "__state") and object.__state.font
-	return objectFont and objectFont[2] or 12
+	return type(object) == "table" and rawget(object, "__state") and object.__state.font or {}
 end
-function Methods:GetStringWidth()
-	local text = self.__state.text
-	if text == nil then return 0 end
-	if type(text) == "number" then text = tostring(text) end
-	if type(text) ~= "string" then return 50 end
-	local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "WW")
-	return #plain * FontSize(self) * 0.62
+local function FontSize(region)
+	return Font(region)[2] or 12
 end
+
+local warnedFonts = {}
+local function TextLayout(region)
+	local s = region.__state
+	local font = Font(region)
+	local measurer = TextMeasurer()
+	local resolve = Mock.fontFile or (measurer and measurer.fonts)
+	local file = measurer and font[1] and resolve and resolve(font[1])
+	if not file then
+		local key = tostring(font[1])
+		if not warnedFonts[key] then
+			warnedFonts[key] = true
+			io.stderr:write("wowmock: no font file for " .. key .. ", text widths are estimated\n")
+		end
+		return nil
+	end
+	return measurer.Text.Layout({
+		text = s.text,
+		file = file,
+		height = font[2] or 12,
+		scale = Mock.textScale * region:GetEffectiveScale(),
+		width = s.width,
+		maxHeight = s.height,
+		wordWrap = s.wordWrap,
+		nonSpaceWrap = s.nonSpaceWrap,
+		maxLines = s.maxLines,
+		spacing = s.spacing,
+	})
+end
+
+local function EstimatedWidth(region, text)
+	local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "WW"):gsub("|A.-|a", "WW")
+	return #plain * FontSize(region) * 0.62
+end
+
+-- The layout of the font string's text, or nil and the reason: "empty",
+-- "secret", or "estimate" (no measurer).
+local function Measured(region)
+	local text = region.__state.text
+	if text == nil or text == "" then return nil, "empty" end
+	if type(text) ~= "string" and type(text) ~= "number" then return nil, "secret" end
+	local layout = TextLayout(region)
+	if layout then return layout end
+	return nil, "estimate"
+end
+
+local function TextWidth(region, field)
+	local layout, reason = Measured(region)
+	if layout then return layout[field] end
+	if reason == "secret" then return 50 end
+	if reason == "estimate" then return EstimatedWidth(region, tostring(region.__state.text)) end
+	return 0
+end
+
+function Methods:GetStringWidth() return TextWidth(self, "width") end
+function Methods:GetUnboundedStringWidth() return TextWidth(self, "unbounded") end
+function Methods:GetWrappedWidth() return TextWidth(self, "width") end
+function Methods:GetStringHeight()
+	local layout, reason = Measured(self)
+	if layout then return layout.height end
+	if reason == "empty" then return 0 end
+	return FontSize(self)
+end
+function Methods:GetNumLines()
+	local layout, reason = Measured(self)
+	if layout then return layout.numLines end
+	return reason == "empty" and 0 or 1
+end
+function Methods:IsTruncated()
+	local layout = Measured(self)
+	return layout ~= nil and layout.truncated
+end
+function Methods:GetLineHeight() return FontSize(self) end
+function Methods:SetWordWrap(wrap) self.__state.wordWrap = wrap end
+function Methods:CanWordWrap() return self.__state.wordWrap ~= false end
+function Methods:SetNonSpaceWrap(wrap) self.__state.nonSpaceWrap = wrap end
+function Methods:CanNonSpaceWrap() return self.__state.nonSpaceWrap == true end
+function Methods:SetMaxLines(lines) self.__state.maxLines = lines end
+function Methods:GetMaxLines() return self.__state.maxLines or 0 end
+function Methods:SetSpacing(spacing) self.__state.spacing = spacing end
+function Methods:GetSpacing() return self.__state.spacing or 0 end
 
 -- Backdrop (BackdropTemplate)
 local borderPieces = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
