@@ -42,24 +42,6 @@ function Raster.Read(file)
 	return content
 end
 
-local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-function Raster.Base64(data)
-	local out = {}
-	for index = 1, #data, 3 do
-		local a, b, c = data:byte(index, index + 2)
-		local n = a * 65536 + (b or 0) * 256 + (c or 0)
-		local d1 = math.floor(n / 262144) % 64
-		local d2 = math.floor(n / 4096) % 64
-		local d3 = math.floor(n / 64) % 64
-		local d4 = n % 64
-		out[#out + 1] = ALPHABET:sub(d1 + 1, d1 + 1) .. ALPHABET:sub(d2 + 1, d2 + 1)
-			.. (b and ALPHABET:sub(d3 + 1, d3 + 1) or "=")
-			.. (c and ALPHABET:sub(d4 + 1, d4 + 1) or "=")
-	end
-	return table.concat(out)
-end
-
 local function CacheName(file)
 	return (file:gsub("[^%w%-_.]+", "_")) .. ".png"
 end
@@ -171,48 +153,6 @@ function Raster.StripPng(data)
 		pos = pos + 12 + len
 	end
 	return table.concat(out)
-end
-
-function Raster.DataUri(png)
-	local data = Raster.Read(png)
-	if not data then return nil end
-	return "data:image/png;base64," .. Raster.Base64(Raster.StripPng(data))
-end
-
-local FONTS_CONF = [[<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig>
-%s<include ignore_missing="yes">/etc/fonts/fonts.conf</include>
-<cachedir>%s</cachedir>
-</fontconfig>
-]]
-
-local function Absolute(path)
-	if path:sub(1, 1) == "/" then return path end
-	local handle = io.popen("pwd")
-	local cwd = handle:read("*l")
-	handle:close()
-	return cwd .. "/" .. path
-end
-Raster.Absolute = Absolute
-
-function Raster.FontConfig(dirs, cacheDir)
-	Raster.MakeDir(cacheDir)
-	local entries = {}
-	for _, dir in ipairs(dirs or {}) do
-		entries[#entries + 1] = "<dir>" .. Absolute(dir) .. "</dir>\n"
-	end
-	local file = Absolute(cacheDir .. "/fonts.conf")
-	Raster.Write(file, string.format(FONTS_CONF, table.concat(entries), Absolute(cacheDir .. "/fontcache")))
-	return file
-end
-
-function Raster.SvgToPng(svg, png, scale, fontConfig)
-	if not Raster.Has("rsvg-convert") then return nil end
-	local env = fontConfig and ("FONTCONFIG_FILE=" .. Quote(fontConfig) .. " ") or ""
-	local command = string.format("%srsvg-convert -z %s -o %s %s", env, tostring(scale or 1), Quote(png), Quote(svg))
-	if not Run(command) then return nil end
-	return png
 end
 
 return Raster

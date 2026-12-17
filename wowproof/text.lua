@@ -1,6 +1,6 @@
 -- The one text measurer: lays out a font string's text with the real font's
 -- advances and kerning (wowproof.glyphs), and feeds wowmock's string getters
--- and the quad backend's drawing from the same layout. LuaJIT only (ffi).
+-- and the quad painter's drawing from the same layout. LuaJIT only (ffi).
 local Glyphs = require("wowproof.glyphs")
 local Markup = require("wowproof.markup")
 

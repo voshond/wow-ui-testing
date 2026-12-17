@@ -42,10 +42,9 @@ function Sheet.Render(title, entries)
 			figures[#figures + 1] = string.format('<figure class="failed"><figcaption>%s</figcaption><pre>%s</pre></figure>',
 				Paint.Escape(entry.name), Paint.Escape(entry.error))
 		else
-			local image = BaseName(entry.png) or BaseName(entry.svg)
 			figures[#figures + 1] = string.format(
-				'<figure><img src="%s" alt="%s"><figcaption>%s<a href="%s">svg</a></figcaption></figure>',
-				Paint.Escape(image), Paint.Escape(entry.name), Paint.Escape(entry.name), Paint.Escape(BaseName(entry.svg)))
+				'<figure><img src="%s" alt="%s"><figcaption>%s<a href="%s">quads</a></figcaption></figure>',
+				Paint.Escape(BaseName(entry.png)), Paint.Escape(entry.name), Paint.Escape(entry.name), Paint.Escape(BaseName(entry.quads)))
 		end
 	end
 	local summary = string.format("%d snapshots, %d failed", #entries - failed, failed)
