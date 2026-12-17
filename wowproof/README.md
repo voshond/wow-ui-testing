@@ -42,6 +42,27 @@ weight `fonts.family` returns), and writes `<name>.quads.txt` next to the PNG
 instead of an SVG. It becomes the default once text, masks and blend modes are
 built on it; see `docs/research/raster-backend.md`.
 
+Text is measured once, by `wowproof.text`: it lays out a font string with
+the real font's advances and kerning at the device pixel size it draws at
+(the font height times the snapshot scale times the region's effective
+scale), wraps it at its width, and stops at `SetMaxLines` and the region
+height. The layout gives the intrinsic size of font strings without a size
+(with LuaJIT), and the quad backend draws its glyphs at the layout's
+positions. wowmock's string getters read the same layout.
+
+Font paths resolve to `.ttf` files in this order: the file of the same name
+in `fonts.dirs`, then `fonts.source(path)` (default:
+`wowproof.sources.game_fonts` for the build `clientdata/forever.json` pins,
+which fetches the client's own `Fonts\` files through wago.tools once and
+caches them in `.proof-art/fonts-<build>/`), then the file whose name has the
+family and weight `fonts.family` returns. Blizzard's fonts are not ours to
+commit; keep the cache out of version control.
+
+```lua
+local gameFonts = require("wowproof.sources.game_fonts")({ build = "1.60.1.71427", dir = ".proof-art" })
+assets.fonts = { dirs = { "MyAddon/Fonts" }, source = gameFonts }
+```
+
 `settle = function(layout, region)` (optional) runs after layout and before
 painting. It lets the host update state that depends on resolved sizes, such as
 backdrop texture coordinates that the real engine recomputes on

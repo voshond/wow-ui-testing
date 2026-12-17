@@ -19,9 +19,9 @@ build bump happens once for every addon.
 
 ## Requirements
 
-- LuaJIT (the BLP decoder and the quad backend in `wowproof` use its ffi); Lua 5.1 runs everything else
+- LuaJIT (the BLP decoder, the quad backend and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
 - `rsvg-convert` (librsvg) for PNG proof, ImageMagick for `.tga`/`.blp` textures
-- FreeType (`libfreetype.so.6`) for the quad backend; librsvg and ImageMagick already pull it in
+- FreeType (`libfreetype.so.6`) for the quad backend and the text measurer; librsvg and ImageMagick already pull it in
 
 ## Running the specs
 
@@ -34,7 +34,7 @@ luajit wowtest/cli.lua --times          also time each spec file
 ```
 
 A run that selects no tests fails. Lua 5.1 works as well as LuaJIT, except for
-specs that load the BLP decoder or the quad backend.
+specs that load the BLP decoder, the quad backend or the text measurer.
 
 ## Configuring wowtest
 
@@ -97,6 +97,18 @@ Mock.Advance(2.5)
   visible frames on each step.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
+- Font strings measure their text with `wowproof.text`, the measurer the
+  proof draws with: `GetStringWidth`, `GetUnboundedStringWidth`,
+  `GetWrappedWidth`, `GetStringHeight`, `GetNumLines` and `IsTruncated` come
+  from the real font file, wrapped at the set width, `SetWordWrap`,
+  `SetNonSpaceWrap`, `SetMaxLines` and `SetSpacing`. `Fonts\` paths resolve
+  to the client's own files through `wowproof.sources.game_fonts`, fetched
+  once into `.proof-art/fonts-<build>/` (`WOWPROOF_FONTS_FETCH=0` keeps it to
+  the cache). `Mock.fontFile = function(path) return "MyAddon/Fonts/Own.ttf" end`
+  resolves other fonts. Widths are in device pixels, like the client's:
+  `Mock.textScale` (default 1) times the effective scale gives the pixels per
+  UI unit. Without LuaJIT or a font file, widths fall back to an estimate and
+  the mock warns once per font.
 - `wowmock/api.lua` is plain Lua 5.1 without ffi, so other Lua hosts can
   `dofile` it and check their own mocks against the same snapshot.
 
