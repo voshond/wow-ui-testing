@@ -1379,6 +1379,43 @@ function Mock.RunTimers()
 	for _, timer in ipairs(timers) do timer.callback() end
 end
 
+local function RunDueTimers()
+	local due, waiting = {}, {}
+	for _, timer in ipairs(Mock.timers) do
+		local list = timer.due <= Mock.time and due or waiting
+		list[#list + 1] = timer
+	end
+	Mock.timers = waiting
+	for _, timer in ipairs(due) do timer.callback() end
+end
+
+local function ShownChain(obj)
+	while type(obj) == "table" and rawget(obj, "__state") do
+		local shown = obj.__state.shown
+		if Mock.IsSecret(shown) then shown = shown.secretValue end
+		if not shown then return false end
+		obj = obj.__state.parent
+	end
+	return true
+end
+
+-- Moves the clock `seconds` forward in steps of about `step` seconds (default
+-- 0.1), like the client's frame loop: each step runs the C_Timer.After
+-- callbacks that came due, then the OnUpdate scripts of visible frames.
+function Mock.Advance(seconds, step)
+	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
+	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
+	local start, elapsed = Mock.time, steps > 0 and seconds / steps or 0
+	for index = 1, steps do
+		Mock.time = start + seconds * index / steps
+		RunDueTimers()
+		for _, obj in ipairs(registry) do
+			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
+			if onUpdate and ShownChain(obj) then onUpdate(obj, elapsed) end
+		end
+	end
+end
+
 Mock.templates = {}
 
 -- Builds the inherited templates of a comma-separated `template` list that
@@ -1563,7 +1600,7 @@ function Mock.Install()
 	Mock.timers = {}
 	_G.C_Timer = { After = function(seconds, callback)
 		assert(type(seconds) == "number" and type(callback) == "function", "C_Timer.After(seconds, callback)")
-		Mock.timers[#Mock.timers + 1] = { seconds = seconds, callback = callback }
+		Mock.timers[#Mock.timers + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
 	end }
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
 	-- No cast in progress; InstallUI casts a sample spell.
