@@ -5,6 +5,17 @@ Spike WAP-14, 2026-12-17. It checks how much of Gethe/wow-ui-source (branch
 mock loads as it is, so templates and mixins behave as in the client instead
 of being hand-written copies.
 
+## Status after WAP-28
+
+All 317 files load (the survey shows 0 failing files), and `Mock.Install`
+loads both addons by default. Causes 1 to 4 are fixed: the snapshot exports
+the 66 Constants tables (300 values) and the enum metas the docs list, the
+undocumented enums and constants have hand-written values, and the API
+namespaces have stand-ins. From cause 6, `xml.lua` now builds `<Animations>`
+and virtual `<AnimationGroup>` templates. The hand-written copies listed in
+the recommendation are gone. Virtual `<Texture>` and `<FontString>` templates
+and intrinsic frames are still WAP-31.
+
 ## Answer
 
 The mock loads most of `Blizzard_SharedXMLBase` and `Blizzard_SharedXML`
@@ -54,9 +65,8 @@ Nothing from the checkout is committed.
 ## Which files load
 
 `luajit scripts/blizzard-survey.lua` loads `Blizzard_SharedXMLBase` and
-`Blizzard_SharedXML` with all their dependencies.
-`SURVEY_ENGINE=0` turns the engine stand-ins off. That is the mock as it was
-before this branch.
+`Blizzard_SharedXML` with all their dependencies. The "before" column is the
+mock without the engine stand-ins, as it was before this spike.
 
 | Addon | Files | Load on the mock before | Load with the stand-ins |
 | --- | --- | --- | --- |
