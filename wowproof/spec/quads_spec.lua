@@ -143,6 +143,87 @@ describe("wowproof quads", function()
 		end)
 	end)
 
+	describe("masks", function()
+		local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+		local BLACK = "CLAMPTOBLACKADDITIVE"
+		local icon
+
+		before_each(function()
+			frame.width, frame.height = 16, 16
+			icon = scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 1, 1, 1 } } })
+		end)
+
+		local function Mask(texture, fields)
+			local mask = scene.Node("MaskTexture", frame, fields or { points = { { all = true } } })
+			mask.texture = texture
+			icon.masks = icon.masks or {}
+			icon.masks[#icon.masks + 1] = mask
+			return mask
+		end
+
+		local function Lit(rgba, width, height)
+			local total = 0
+			for y = 0, height - 1 do
+				for x = 0, width - 1 do total = total + Pixel(rgba, width, x, y) end
+			end
+			return total / 255
+		end
+
+		it("draws a square texture under a circular mask round", function()
+			Mask({ file = CIRCLE, wrapH = BLACK, wrapV = BLACK })
+			local result = Render()
+			assert.is_not_nil(Quads.Dump(result):find(" mask=0,0,16,16:ellipse", 1, true))
+			local rgba, width, height = Rasterize.Render(result, 1)
+			assert.equals(0, (Pixel(rgba, width, 0, 0)))
+			assert.equals(0, (Pixel(rgba, width, 1, 1)))
+			assert.equals(0, (Pixel(rgba, width, 15, 15)))
+			assert.equals(255, (Pixel(rgba, width, 8, 8)))
+			assert.equals(255, (Pixel(rgba, width, 8, 1)))
+			-- Anti-aliased: the lit area is the disc's, pi * 8^2.
+			assert.is_true(math.abs(Lit(rgba, width, height) - math.pi * 64) < 2)
+		end)
+
+		it("hides the texture outside a smaller CLAMPTOBLACK mask's rect", function()
+			Mask({ file = "Interface\\Buttons\\WHITE8X8", wrapH = BLACK, wrapV = BLACK },
+				{ width = 8, height = 8, points = { { point = "TOPLEFT", x = 4, y = -4 } } })
+			local rgba, width, height = Rasterize.Render(Render(), 1)
+			assert.equals(0, (Pixel(rgba, width, 3, 8)))
+			assert.equals(255, (Pixel(rgba, width, 4, 4)))
+			assert.equals(255, (Pixel(rgba, width, 11, 11)))
+			assert.equals(0, (Pixel(rgba, width, 12, 8)))
+			assert.equals(64, Lit(rgba, width, height))
+		end)
+
+		it("stretches a CLAMP mask's edge beyond its rect", function()
+			Mask({ file = "Interface\\Buttons\\WHITE8X8" }, { width = 8, height = 8, points = { { point = "TOPLEFT", x = 4, y = -4 } } })
+			local rgba, width, height = Rasterize.Render(Render(), 1)
+			assert.equals(256, Lit(rgba, width, height))
+		end)
+
+		it("multiplies the masks of a texture", function()
+			Mask({ file = CIRCLE, wrapH = BLACK, wrapV = BLACK })
+			Mask({ color = { 1, 1, 1, 0.5 } })
+			local rgba, width = Rasterize.Render(Render(), 1)
+			assert.equals(128, (Pixel(rgba, width, 8, 8)))
+			assert.equals(0, (Pixel(rgba, width, 0, 0)))
+		end)
+
+		local tool = require("wowproof.raster").ImageTool()
+		if tool then
+			it("samples the alpha of the mask's own image", function()
+				local Raster = require("wowproof.raster")
+				local dir = io.popen("mktemp -d"):read("*l")
+				-- Opaque on the left half, clear on the right.
+				local png = Raster.RawToPng(string.char(255, 255, 255, 255, 255, 255, 255, 0), 2, 1, dir .. "/mask.png")
+				Mask({ file = "Interface\\Masks\\Half", wrapH = BLACK, wrapV = BLACK })
+				local rgba, width = Rasterize.Render(Render({ image = function() return png, 2, 1 end }), 1)
+				os.execute("rm -rf " .. Raster.Quote(dir))
+				assert.equals(255, (Pixel(rgba, width, 0, 8)))
+				assert.equals(0, (Pixel(rgba, width, 15, 8)))
+			end)
+		end
+	end)
+
 	local font = SystemFont()
 	if font then
 		it("measures text with the font's own advances and kerning", function()

@@ -346,7 +346,37 @@ function Context:DrawTexture(region, rect, alpha)
 		if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
 		texture = copy
 	end
+	local masked = self:PushMasks(region)
 	self:PaintTexture(texture, rect, alpha)
+	if masked then self:PopMasks() end
+end
+
+-- The masks on a texture region, each { rect, image, coords, shape, alpha,
+-- wrapH, wrapV }, or nil for none. `image` and `coords` are nil for a mask
+-- without art; `shape` ("ellipse" for the client's round mask files, else
+-- "rect") is what it draws then.
+function Context:Masks(region)
+	local list = self.adapter.Masks and self.adapter.Masks(region)
+	if not list or #list == 0 then return nil end
+	local masks = {}
+	for _, mask in ipairs(list) do
+		local rect = self.layout:Rect(mask)
+		local texture = self.adapter.Texture(mask) or {}
+		if rect then
+			local image, coords
+			if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
+			masks[#masks + 1] = {
+				rect = rect,
+				image = image and image.width and image or nil,
+				coords = coords,
+				shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
+				alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
+				wrapH = texture.wrapH,
+				wrapV = texture.wrapV,
+			}
+		end
+	end
+	return #masks > 0 and masks or nil
 end
 
 -- Drawing primitives. Everything above them (paint order, clipping, texture
@@ -388,6 +418,14 @@ end
 function Context:EndGroup()
 	self:Emit("</g>")
 end
+
+-- Masks apply to what a texture draws until PopMasks. The SVG backend draws
+-- no masks: PushMasks returns whether it pushed any.
+function Context:PushMasks()
+	return false
+end
+
+function Context:PopMasks() end
 
 function Context:PushClip(clip)
 	self:Emit(string.format('<g clip-path="url(#%s)">', self:ClipPath(clip)))

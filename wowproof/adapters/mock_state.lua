@@ -193,7 +193,17 @@ return function(options)
 			blend = state.blendMode,
 			slice = state.sliceMargins,
 			texCoords = TexCoords(state.texCoords),
+			wrapH = state.wrapH,
+			wrapV = state.wrapV,
 		}
+	end
+
+	function adapter.Masks(region)
+		local masks = {}
+		for _, mask in ipairs(State(region).masks or {}) do
+			if type(mask) == "table" and rawget(mask, "__state") then masks[#masks + 1] = mask end
+		end
+		return masks
 	end
 
 	-- Enum.StatusBarFillStyle values, by the names Bar(r) gives.

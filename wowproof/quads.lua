@@ -24,6 +24,14 @@ local function Corners(rect)
 	return { left, top, left, bottom, right, top, right, bottom }
 end
 
+-- SetTexCoord's 4 or 8 values (nil for all of it) as the 8 corner values.
+local function CornerUV(coords)
+	if not coords or #coords < 4 then return FULL_UV end
+	if #coords >= 8 then return coords end
+	local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
+	return { left, top, left, bottom, right, top, right, bottom }
+end
+
 local function Scaled(color, alpha)
 	return { color[1] or 1, color[2] or 1, color[3] or 1, Clamp((color[4] or 1) * alpha) }
 end
@@ -32,12 +40,14 @@ function Context:Quads()
 	self.quads = self.quads or {}
 	self.groups = self.groups or {}
 	self.clipStack = self.clipStack or {}
+	self.maskStack = self.maskStack or {}
 	return self.quads
 end
 
 function Context:Add(quad)
 	local quads = self:Quads()
 	quad.clip = self.clipStack[#self.clipStack]
+	quad.masks = self.maskStack[#self.maskStack]
 	local group = self.groups[#self.groups]
 	if group then
 		quad.blend = quad.blend or group.blend
@@ -94,6 +104,32 @@ function Context:PopClip()
 	self.clipStack[#self.clipStack] = nil
 end
 
+-- Each quad mask is { rect, image (a PNG path or nil), uv, shape, alpha,
+-- wrapH, wrapV }; wowproof.rasterize multiplies the quad's alpha by them.
+function Context:PushMasks(region)
+	local masks = self:Masks(region)
+	if not masks then return false end
+	self:Quads()
+	local quadMasks = {}
+	for index, mask in ipairs(masks) do
+		quadMasks[index] = {
+			rect = mask.rect,
+			image = mask.image and mask.image.id,
+			uv = CornerUV(mask.coords),
+			shape = mask.shape,
+			alpha = mask.alpha,
+			wrapH = mask.wrapH,
+			wrapV = mask.wrapV,
+		}
+	end
+	self.maskStack[#self.maskStack + 1] = quadMasks
+	return true
+end
+
+function Context:PopMasks()
+	self.maskStack[#self.maskStack] = nil
+end
+
 function Context:GroupColor()
 	local group = self.groups[#self.groups] or {}
 	return Scaled(Multiply(WHITE, group.tint), group.alpha or 1)
@@ -115,11 +151,7 @@ end
 
 function Context:DrawImageAffine(image, rect, coords)
 	if rect.width <= 0 or rect.height <= 0 then return end
-	local uv = coords
-	if #coords < 8 then
-		local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
-		uv = { left, top, left, bottom, right, top, right, bottom }
-	end
+	local uv = CornerUV(coords)
 	local color = self:GroupColor()
 	self:Add({ pos = Corners(rect), uv = uv, colors = { color, color, color, color }, image = image.id, wrap = true })
 end
@@ -249,13 +281,23 @@ function Quads.Dump(scene)
 		for index, value in ipairs(values) do parts[index] = Paint.Number(value) end
 		return table.concat(parts, ",")
 	end
+	local function Masks(masks)
+		local parts = {}
+		for index, mask in ipairs(masks or {}) do
+			local rect = mask.rect
+			local image = mask.image and (mask.image:match("[^/]+$") or mask.image) or mask.shape
+			parts[index] = string.format(" mask=%s:%s", List({ rect.left, rect.top, rect.width, rect.height }), image)
+		end
+		return table.concat(parts)
+	end
 	for _, quad in ipairs(scene.quads) do
 		local colors = {}
 		for index, color in ipairs(quad.colors) do colors[index] = List(color) end
 		local image = type(quad.image) == "table" and "glyph" or quad.image or "-"
-		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s image=%s%s", List(quad.pos), List(quad.uv),
+		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s image=%s%s%s", List(quad.pos), List(quad.uv),
 			table.concat(colors, "/"), quad.blend or "BLEND", image:match("[^/]+$") or image,
-			quad.clip and (" clip=" .. List({ quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })) or "")
+			quad.clip and (" clip=" .. List({ quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })) or "",
+			Masks(quad.masks))
 	end
 	return table.concat(out, "\n") .. "\n"
 end
