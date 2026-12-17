@@ -97,19 +97,27 @@ Mock.Advance(2.5)
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
   unit API that returns secrets (see [Game state](#game-state)). Extensions are kept by name: their `globals`
   are cleared on every install and their steps run before the API is enforced.
-- Every install loads Blizzard's own `Blizzard_SharedXMLBase` and
-  `Blizzard_SharedXML` and their dependencies from the pinned wow-ui-source
+- Every install loads Blizzard's own `Blizzard_SharedXMLBase`,
+  `Blizzard_SharedXML`, `Blizzard_GamepadSmartNavigation` and
+  `Blizzard_StaticPopup` and their dependencies from the pinned wow-ui-source
   (`wowmock/blizzard.lua`): `Mixin`, pools, `CallbackRegistry`,
   `BackdropTemplate`, `NineSlice`, `ColorMixin`, layout frames, scroll boxes,
-  menus, and the button, panel and tooltip templates are the client's code.
+  menus, static popups, and the button, panel and tooltip templates are the
+  client's code. The popup frames (`StaticPopup1` to `4`) load at the first
+  `StaticPopup_Show`.
   The first install checks out the pinned commit into the library's
   `.client-source/forever` (needs `git` and network once); `WUT_CLIENT_SOURCE`
   names another checkout of that commit instead. It adds about 0.1 seconds
   per test process. Every client enum, its `Enum.<Name>Meta` and the
   documented `Constants` tables come from the snapshot. `print` reaches
-  `Mock.messages` through Blizzard's print handler, and
-  `MenuUtil.CreateContextMenu` keeps its description in `Mock.contextMenu`
-  instead of opening a menu.
+  `Mock.messages` through Blizzard's print handler.
+- Menus and static popups are Blizzard's, answered with clicks
+  (`wowmock/dialogs.lua`). `Mock.PickMenu(text, ...)` clicks the entry `text`
+  of the open menu (more texts click through submenus:
+  `Mock.PickMenu("Sort", "By name")`). `Mock.AcceptPopup(text)` types `text`
+  into the shown popup's edit box (when given) and clicks its first button;
+  `Mock.CancelPopup()` clicks its second. Each names what is shown when its
+  entry or popup is not there.
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
@@ -454,6 +462,20 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Upgrading to v0.5.0
+
+v0.5.0 opens Blizzard's own menus and static popups instead of keeping them
+aside. A host's specs change this:
+
+- `Mock.contextMenu` is gone: `MenuUtil.CreateContextMenu` opens Blizzard's
+  menu. Pick its entries with `Mock.PickMenu(text)`, and check what is open
+  with `Menu.GetManager():IsAnyMenuOpen()`.
+- `StaticPopupDialogs` holds Blizzard's shared dialogs too, and
+  `StaticPopup_Show` shows `StaticPopup1` to `4`. Answer them with
+  `Mock.AcceptPopup(text)` and `Mock.CancelPopup()`.
+- `frame:GetChildren()` returns child frames only, and `frame:GetRegions()` the
+  frame's textures and font strings, as in the client.
 
 ## Upgrading to v0.4.0
 

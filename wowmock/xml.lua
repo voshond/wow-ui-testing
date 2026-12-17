@@ -12,7 +12,7 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   other frames                   created with their size, anchors, layers, special
                                  textures, child frames, key values and scripts;
                                  children's OnLoad runs before their parent's
-  <Font>                         a font object
+  <Font>                         a font object (a virtual one too, unless one has its name)
   virtual <AnimationGroup>       templates animation groups inherit (Mock.animationTemplates)
 
 Frames and regions get their mixin=, secureMixin= and <Mixins> tables first. Their
@@ -74,6 +74,18 @@ local function Child(element, tag)
 	for _, child in ipairs(element.children) do
 		if child.tag == tag then return child end
 	end
+end
+
+-- The children of every `tag` element in `element`: a frame may have
+-- several <Layers>, <Frames> or <KeyValues> blocks.
+local function Children(element, tag)
+	local children = {}
+	for _, child in ipairs(element.children) do
+		if child.tag == tag then
+			for _, grandchild in ipairs(child.children) do children[#children + 1] = grandchild end
+		end
+	end
+	return children
 end
 
 local function True(value) return value == "true" end
@@ -185,10 +197,17 @@ local function ApplyMixins(region, element)
 	end
 end
 
-local function SetAnchor(region, anchor)
+-- The client skips an anchor whose relativeKey names nothing (and logs it).
+-- Blizzard's own XML has a few; any other file's raises the error.
+local function SetAnchor(region, anchor, path)
 	local x, y = Dimension(Child(anchor, "Offset") or anchor)
 	local point = anchor.attributes.point
-	region:SetPoint(point, RelativeRegion(anchor, region), anchor.attributes.relativePoint or point, x or 0, y or 0)
+	local ok, relative = pcall(RelativeRegion, anchor, region)
+	if not ok then
+		if path and path:find("/Interface/AddOns/Blizzard_", 1, true) then return end
+		error(relative, 0)
+	end
+	region:SetPoint(point, relative, anchor.attributes.relativePoint or point, x or 0, y or 0)
 end
 
 -- Work that waits until the frame element being built has all its regions
@@ -200,7 +219,7 @@ local function Defer(work)
 	if pending then pending[#pending + 1] = work else work() end
 end
 
-local function ApplyLayout(region, element)
+local function ApplyLayout(region, element, path)
 	ApplyMixins(region, element)
 	local attributes = element.attributes
 	if attributes.hidden then region.__state.shown = not True(attributes.hidden) end
@@ -221,11 +240,11 @@ local function ApplyLayout(region, element)
 	if True(attributes.setAllPoints) then region:SetAllPoints() end
 	local anchors = Child(element, "Anchors")
 	for _, anchor in ipairs(anchors and anchors.children or {}) do
-		local ok, err = pcall(SetAnchor, region, anchor)
+		local ok, err = pcall(SetAnchor, region, anchor, path)
 		if not ok then
 			-- A layer may anchor to a child frame the element builds later.
 			if not pending then error(err, 0) end
-			Defer(function() SetAnchor(region, anchor) end)
+			Defer(function() SetAnchor(region, anchor, path) end)
 		end
 	end
 end
@@ -254,6 +273,13 @@ local function BuildRegion(region, element, path)
 	local attributes = element.attributes
 	Mock.ApplyRegionTemplates(region, attributes.inherits)
 	if region.__type == "FontString" then
+		-- font= names a font object, or a font file with its height.
+		local font = attributes.font
+		if font and type(rawget(_G, font)) == "table" then
+			region.__state.fontObject = font
+		elseif font then
+			region:SetFont(font, tonumber(attributes.fontHeight) or 12, attributes.outline or "")
+		end
 		if attributes.text then
 			local text = rawget(_G, attributes.text)
 			region:SetText(type(text) == "string" and text or attributes.text)
@@ -279,7 +305,7 @@ local function BuildRegion(region, element, path)
 			region:SetTexCoord(tonumber(a.left) or 0, tonumber(a.right) or 1, tonumber(a.top) or 0, tonumber(a.bottom) or 1)
 		end
 	end
-	ApplyLayout(region, element)
+	ApplyLayout(region, element, path)
 	if Child(element, "MaskedTextures") then Defer(function() AddMaskedTextures(region, element) end) end
 	CreateAnimations(region, element, path)
 end
@@ -424,6 +450,7 @@ local CreateFrameElement
 -- an intrinsic's).
 local function BuildFrame(frame, element, path, intrinsic)
 	local attributes = element.attributes
+	if attributes.id then Methods.SetID(frame, tonumber(attributes.id)) end
 	if attributes.frameStrata then frame:SetFrameStrata(attributes.frameStrata) end
 	if attributes.frameLevel then frame:SetFrameLevel(tonumber(attributes.frameLevel)) end
 	if attributes.enableMouse then Methods.EnableMouse(frame, True(attributes.enableMouse)) end
@@ -436,11 +463,10 @@ local function BuildFrame(frame, element, path, intrinsic)
 		local value = function(side) return tonumber(inset.attributes[side]) or 0 end
 		Methods.SetHitRectInsets(frame, value("left"), value("right"), value("top"), value("bottom"))
 	end
-	ApplyLayout(frame, element)
+	ApplyLayout(frame, element, path)
 	local outer = pending
 	pending = {}
-	local layers = Child(element, "Layers")
-	for _, layer in ipairs(layers and layers.children or {}) do
+	for _, layer in ipairs(Children(element, "Layers")) do
 		for _, region in ipairs(layer.children) do
 			if REGION_TAGS[region.tag] then
 				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK",
@@ -466,12 +492,10 @@ local function BuildFrame(frame, element, path, intrinsic)
 			frame[setter](frame, region)
 		end
 	end
-	local keyValues = Child(element, "KeyValues")
-	for _, keyValue in ipairs(keyValues and keyValues.children or {}) do
+	for _, keyValue in ipairs(Children(element, "KeyValues")) do
 		rawset(frame, keyValue.attributes.key, KeyValue(keyValue))
 	end
-	local frames = Child(element, "Frames")
-	for _, child in ipairs(frames and frames.children or {}) do
+	for _, child in ipairs(Children(element, "Frames")) do
 		if Xml.IsFrameTag(child.tag) then CreateFrameElement(child, frame, path) end
 	end
 	local waiting = pending
@@ -497,7 +521,39 @@ local function RegisterTemplate(element, path)
 		BuildFrame(frame, element, path)
 	end
 	Mock.templates[element.attributes.name] = build
-	Mock.xmlTemplates[element.attributes.name] = { build = build, inherits = inherits or "" }
+	Mock.xmlTemplates[element.attributes.name] = { build = build, inherits = inherits or "", element = element, path = path }
+end
+
+-- C_XMLUtil.GetTemplateInfo(name): a virtual frame template's frame type,
+-- size and key values, its own over the ones it inherits; nil for anything
+-- else (FrameFactory then takes the name as a native frame type).
+function Xml.TemplateInfo(name)
+	local xml = Mock.xmlTemplates[name]
+	if not xml or not xml.element then return nil end
+	local element = xml.element
+	local intrinsic = Mock.intrinsics[element.tag]
+	local info = { type = intrinsic and intrinsic.type or element.tag, width = 0, height = 0, keyValues = {},
+		inherits = xml.inherits ~= "" and xml.inherits or nil, sourceLocation = xml.path }
+	local sized = false
+	for part in xml.inherits:gmatch("[^,%s]+") do
+		local inherited = Xml.TemplateInfo(part)
+		if inherited then
+			if not sized and (inherited.width > 0 or inherited.height > 0) then
+				info.width, info.height, sized = inherited.width, inherited.height, true
+			end
+			for _, keyValue in ipairs(inherited.keyValues) do info.keyValues[#info.keyValues + 1] = keyValue end
+		end
+	end
+	local size = Child(element, "Size")
+	if size then
+		local width, height = Dimension(size)
+		info.width, info.height = width or info.width, height or info.height
+	end
+	for _, keyValue in ipairs(Children(element, "KeyValues")) do
+		local a = keyValue.attributes
+		info.keyValues[#info.keyValues + 1] = { key = a.key, keyType = a.keyType or "string", type = a.type or "string", value = a.value }
+	end
+	return info
 end
 
 -- An intrinsic frame type: its frames are objects of the base type (an
@@ -541,8 +597,9 @@ function Xml.Load(document, path, load)
 				load(dir .. "/" .. attributes.file:gsub("\\", "/"))
 			elseif element.tag == "Script" and element.text then
 				assert(loadstring(element.text, "@" .. path))()
-			elseif element.tag == "Font" and attributes.name and not True(attributes.virtual) then
-				CreateFontElement(element)
+			elseif element.tag == "Font" and attributes.name then
+				-- A virtual font is a global font object too; it leaves one the mock made alone.
+				if not True(attributes.virtual) or rawget(_G, attributes.name) == nil then CreateFontElement(element) end
 			elseif element.tag == "AnimationGroup" and True(attributes.virtual) and attributes.name then
 				Mock.animationTemplates[attributes.name] = function(group) BuildAnimationGroup(group, element, path) end
 			elseif REGION_TAGS[element.tag] and True(attributes.virtual) and attributes.name then

@@ -209,7 +209,8 @@ describe("wowmock gaps from loading Titan Panel", function()
 		assert.equals("Stormwind City", GetZoneText())
 
 		assert.equals(ChatFrame1, DEFAULT_CHAT_FRAME)
-		assert.same({}, StaticPopupDialogs)
+		-- Blizzard_StaticPopup's, with its shared dialogs.
+		assert.equals("function", type(StaticPopupDialogs.GENERIC_CONFIRMATION.OnAccept))
 		assert.is_false(Menu.GetManager():IsAnyMenuOpen())
 		assert.has_no_error(function() UIDropDownMenu_Initialize(DropDownList1, function() end) end)
 		assert.is_false(DropDownList1:IsShown())
