@@ -40,6 +40,30 @@ local function Panel()
 	return panel
 end
 
+-- A badge that pulses: it grows to 1.5 times its size around its centre and
+-- fades in over a second, then bounces back.
+local function Pulse()
+	Helpers.LoadSample()
+	local badge = CreateFrame("Frame", "FixtureBadge", UIParent)
+	badge:SetSize(40, 40)
+	badge:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 30, -30)
+	local fill = badge:CreateTexture(nil, "ARTWORK")
+	fill:SetAllPoints()
+	fill:SetColorTexture(1, 0.5, 0, 1)
+	local pulse = badge:CreateAnimationGroup()
+	pulse:SetLooping("BOUNCE")
+	local grow = pulse:CreateAnimation("Scale")
+	grow:SetScaleFrom(1, 1)
+	grow:SetScaleTo(1.5, 1.5)
+	grow:SetDuration(1)
+	local fade = pulse:CreateAnimation("Alpha")
+	fade:SetFromAlpha(0.2)
+	fade:SetToAlpha(1)
+	fade:SetDuration(1)
+	pulse:Play()
+	return badge
+end
+
 return {
 	{ name = "panel", build = Panel },
 	{ name = "panel-wide", build = function()
@@ -47,4 +71,5 @@ return {
 		panel:SetWidth(300)
 		return panel
 	end },
+	{ name = "pulse", build = Pulse },
 }
