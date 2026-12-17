@@ -19,20 +19,12 @@ build bump happens once for every addon.
 
 ## Requirements
 
-- LuaJIT (the BLP decoder, the quad backend and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
-- ImageMagick for `.tga`/`.blp` textures and atlas crops
+- LuaJIT (the BLP decoder, the quad painter and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
+- FreeType (`libfreetype.so.6`) for `wowproof`'s text
+- ImageMagick for `.tga`/`.blp` textures, atlas crops and the PNG write. It already pulls in FreeType
 
-`wowproof` paints with one of two backends:
-
-| Backend | Selected by | Needs |
-| --- | --- | --- |
-| `quads` | default | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick (PNG decode and write) |
-| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `rsvg-convert` (librsvg) and fontconfig for PNG proof |
-
-Without LuaJIT or FreeType, `wowproof` warns once and uses `svg`. The `svg`
-backend gets no new features and goes away in the next minor release (see
-`docs/research/raster-backend.md`). ImageMagick and librsvg already pull in
-FreeType.
+Without LuaJIT or FreeType, `Proof.New` stops with an error that names what is
+missing.
 
 ## Running the specs
 
@@ -50,7 +42,7 @@ start after that. The FAIL line names the signal. Signal 9 is usually a memory
 cap or the OOM killer. Under LuaJIT the parent ignores SIGTERM while its
 workers run, so a memory-capped `systemd-run --scope` that stops every process
 still gets the summary and a non-zero exit. Lua 5.1 works as well as LuaJIT, except for
-specs that load the BLP decoder, the quad backend or the text measurer.
+specs that load the BLP decoder, the quad painter or the text measurer.
 
 ## Configuring wowtest
 
@@ -139,7 +131,7 @@ Mock.Advance(2.5)
   `OnLoop`, `OnPause`, `OnStop` and `OnFinished` on time. Alpha, Translation,
   Scale, Rotation and FlipBook change what the proof draws
   (`Mock.AnimationState(region)`). Rotation turns a texture's or line's own
-  quad counterclockwise around its origin, on the quad backend. Like the
+  quad counterclockwise around its origin. Like the
   client, `GetRect` and anchors ignore animations, and children move and
   scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
@@ -347,6 +339,27 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Upgrading to v0.4.0
+
+v0.4.0 removes wowproof's SVG backend; v0.3.10 is the last release with it
+(see `docs/research/raster-backend.md`). A host that still renders on `svg`
+changes this:
+
+- Remove `backend = "svg"` from `Proof.New` and `WOWPROOF_BACKEND=svg` from
+  scripts and CI. Either one now stops `Proof.New` with an error. Every proof
+  paints quads and writes `<name>.png` and `<name>.quads.txt`.
+- Run the proof with `luajit` and install FreeType (`libfreetype.so.6`).
+  Without them `Proof.New` raises an error instead of falling back to `svg`.
+- Read `entry.quads` (the `.quads.txt` dump) where you read `entry.svg`, and
+  diff the dump instead of the `.svg` file. The `png` option is gone: the PNG
+  is always written.
+- Drop `rsvg-convert` (librsvg) and fontconfig from the host's install steps,
+  unless something else needs them. Keep ImageMagick.
+- `Paint.Render` draws on `wowproof.quads.Context` by default, and the SVG
+  helpers are gone: `Raster.SvgToPng`, `Raster.FontConfig`, `Raster.DataUri`,
+  `Raster.Base64`, `Paint.AffineTransform`, `Paint.TextWidth` and
+  `Paint.Chunks`.
 
 ## Upgrading from v0.2.2 or older
 
