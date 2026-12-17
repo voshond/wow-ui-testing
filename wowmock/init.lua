@@ -163,6 +163,18 @@ local function CheckMethod(self, key, ...)
 	end
 end
 
+-- Methods the mock implemented after v0.1.8 that only recorded calls before.
+-- Their calls stay recorded in __calls, so specs that read them keep working.
+local STILL_RECORDED = {}
+for name in ([[AddMaskTexture CreateMaskTexture EnableMouse EnableMouseMotion EnableMouseWheel
+	RemoveMaskTexture Resume SetCountdownFont SetEdgeColor SetEdgeScale SetEdgeTexture SetFillStyle
+	SetHideCountdownNumbers SetHorizTile SetIgnoreParentScale SetMaxLines SetMultiLine SetNonSpaceWrap
+	SetPaused SetRotatesTexture SetShadowColor SetShadowOffset SetSnapToPixelGrid SetSpacing SetSwipeColor
+	SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
+	SetTimeSpan SetVertTile SetWordWrap]]):gmatch("%a+") do
+	STILL_RECORDED[name] = true
+end
+
 -- One checked entry point per method name: the explicit implementation, or
 -- for any other method, record the call.
 local wrappers = {}
@@ -172,8 +184,9 @@ local function Wrapped(key)
 		wrapper = function(self, ...)
 			CheckMethod(self, key, ...)
 			local impl = Methods[key]
-			if impl then return impl(self, ...) end
+			if impl and not STILL_RECORDED[key] then return impl(self, ...) end
 			self.__calls[#self.__calls + 1] = { key, ... }
+			if impl then return impl(self, ...) end
 		end
 		wrappers[key] = wrapper
 	end

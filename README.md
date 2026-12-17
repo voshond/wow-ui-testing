@@ -132,7 +132,11 @@ Mock.Advance(2.5)
   client, `GetRect` and anchors ignore animations, and children move and
   scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
-  `obj.__calls`; `wowproof.adapters.mock_state` renders them.
+  `obj.__calls`; `wowproof.adapters.mock_state` renders them. Setters the
+  mock implemented after v0.1.8 (`EnableMouse`, `SetMultiLine`,
+  `SetTextInsets`, `SetWordWrap`, `SetShadowOffset`, `SetHorizTile`, ...)
+  keep state and still record their calls. Specs should read the getter
+  (`IsMouseEnabled`, `GetTextInsets`) where one exists.
 - `Mock.SetHovered(frame[, hovered])` puts the mouse over a frame (or takes it
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
@@ -315,6 +319,36 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Upgrading from v0.2.2 or older
+
+Since v0.3.0 the mock runs Blizzard's SharedXML instead of hand-written
+copies, so specs that read the copies' internals need these changes
+(`docs/research/consumer-triage-v0.3.md` lists every case found):
+
+- Backdrops are Blizzard's `BackdropTemplateMixin`. Read
+  `frame.backdropInfo` (the table passed to `SetBackdrop`, so identity checks
+  work) instead of `frame.__state.backdrop`, and
+  `{ frame:GetBackdropBorderColor() }` or `{ frame:GetBackdropColor() }`
+  instead of `__state.backdropBorderColor` and `__state.backdropColor`.
+  `GetBackdrop()` returns a copy with `""` for a missing `bgFile` or
+  `edgeFile`, like the client. `__state.backdropRepeat` is gone: to see the
+  texture coordinates recomputed, wrap `frame.SetupTextureCoordinates`.
+- `AnchorUtil.CreateFlowLayout()` is Blizzard's: read `flow:GetLayoutAxis()`,
+  not `flow.axis`.
+- `Mock.objects` also holds the frames Blizzard's code creates while it
+  loads (one of each type from `Blizzard_Menu`, `ModelPanningFrame`). To scan
+  only an addon's objects, start after the count taken before it loads:
+  `local first = #Mock.objects + 1`.
+- Hosts that copied the library's contract checks: skip functions Blizzard's
+  Lua defines (their `debug.getinfo(fn, "S").source` lies under
+  `require("wowmock.blizzard").source`), look up `Enum.<Name>Meta` in
+  `Mock.API.Snapshot().enumMeta[<Name>]`, and skip `Enum.GameMode` and
+  `Enum.StoreError`, which only the glue docs have. See
+  `spec/mock/contract_spec.lua`.
+- Mouse state: `EnableMouse` and the other setters still record their calls,
+  but prefer `IsMouseEnabled()`, `IsMouseClickEnabled()` and
+  `IsMouseMotionEnabled()` to reading `__calls`.
 
 ## Rendering for agents
 
