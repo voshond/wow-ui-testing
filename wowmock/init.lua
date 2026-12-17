@@ -480,7 +480,8 @@ local function ScreenRect(region)
 	local width, height = UIParent.__state.width, UIParent.__state.height
 	if width == 0 or height == 0 then width, height = Mock.SCREEN.width, Mock.SCREEN.height end
 	local layout = Layout.New(adapter, { width = width, height = height })
-	local rect = layout:Rect(region)
+	-- Like the client, geometry ignores what animations draw.
+	local rect = layout:StaticRect(region)
 	if not rect then return nil end
 	local scale = layout:Scale(region)
 	return rect.left / scale, (height - rect.top - rect.height) / scale, rect.width / scale, rect.height / scale
@@ -598,14 +599,12 @@ function Methods:CreateFontString(name, layer, inherits)
 	fs.__state.fontObject = inherits
 	return fs
 end
-function Methods:CreateAnimationGroup() return NewObject("AnimationGroup", self) end
--- Animation groups keep their play state; tests set __state.progress to
--- model an animation's eased progress.
 function Methods:Play() Record(self, "Play"); self.__state.playing = true end
 function Methods:Stop() Record(self, "Stop"); self.__state.playing = false end
 function Methods:IsPlaying() return self.__state.playing == true end
-function Methods:GetSmoothProgress() return self.__state.progress or 0 end
-function Methods:CreateAnimation(animationType) return NewObject(animationType or "Animation", self) end
+function Methods:Pause() self.__state.paused = true end
+-- Animation groups and animations on the mock clock (wowmock/animation.lua).
+require("wowmock.animation")(Mock)
 
 -- StatusBar
 function Methods:GetStatusBarTexture()
@@ -973,7 +972,6 @@ function Methods:SetDrawEdge(drawEdge) self.__state.drawEdge = drawEdge end
 function Methods:SetDrawBling(drawBling) self.__state.drawBling = drawBling end
 function Methods:SetReverse(reverse) self.__state.reverse = reverse end
 function Methods:SetCooldown(start, duration) self.__state.cooldown = { start = start, duration = duration } end
-function Methods:Pause() self.__state.paused = true end
 
 -- Slider
 -- ScrollFrame: the client lays the scroll child out at the frame's top left,
@@ -1543,18 +1541,21 @@ end
 
 -- Moves the clock `seconds` forward in steps of about `step` seconds (default
 -- 0.1), like the client's frame loop: each step runs the C_Timer.After
--- callbacks that came due, then the OnUpdate scripts of visible frames.
+-- callbacks that came due, the OnUpdate scripts of visible frames, then the
+-- animation groups playing on visible regions.
 function Mock.Advance(seconds, step)
 	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
 	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
 	local start, elapsed = Mock.time, steps > 0 and seconds / steps or 0
 	for index = 1, steps do
 		Mock.time = start + seconds * index / steps
+		Mock.tickTime = elapsed
 		RunDueTimers()
 		for _, obj in ipairs(registry) do
 			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
-			if onUpdate and ShownChain(obj) then onUpdate(obj, elapsed) end
+			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then onUpdate(obj, elapsed) end
 		end
+		Mock.StepAnimations(elapsed)
 	end
 end
 
@@ -1725,6 +1726,7 @@ function Mock.Install()
 	registry = {}
 	Mock.objects = registry
 	Mock.time = 100
+	Mock.animating = {}
 	Mock.raidTargets = {}
 	Mock.dead, Mock.ghosts = {}, {}
 	Mock.attackable, Mock.difficulties = {}, {}
@@ -1810,6 +1812,11 @@ function Mock.Install()
 	_G.SlashCmdList = {}
 	_G.CreateColor = NewColor
 	_G.GetTime = function() return Mock.time end
+	-- The last frame's length: Mock.Advance's step, 0 before the first.
+	Mock.tickTime = 0
+	_G.GetTickTime = function() return Mock.tickTime end
+	-- Milliseconds on the mock clock, so profiling code stays reproducible.
+	_G.debugprofilestop = function() return Mock.time * 1000 end
 	_G.GetServerTime = function() return 1700000000 + math.floor(Mock.time) end
 	_G.GetLocale = function() return "enUS" end
 	_G.GetRealmName = function() return "TestRealm" end

@@ -61,6 +61,11 @@ API.TYPES = {
 	Animation = ANIMATION,
 	Alpha = Chain(ANIMATION, "SimpleAnimAlphaAPI"),
 	FlipBook = Chain(ANIMATION, "SimpleAnimFlipBookAPI"),
+	Translation = Chain(ANIMATION, "SimpleAnimTranslationAPI"),
+	LineTranslation = Chain(ANIMATION, "SimpleAnimTranslationAPI", "SimpleAnimTranslationLineAPI"),
+	Scale = Chain(ANIMATION, "SimpleAnimScaleAPI"),
+	LineScale = Chain(ANIMATION, "SimpleAnimScaleAPI", "SimpleAnimScaleLineAPI"),
+	Rotation = Chain(ANIMATION, "SimpleAnimRotationAPI"),
 	Duration = { "LuaDurationObjectAPI" },
 	SecondsFormatter = { "SecondsFormatterAPI" },
 	DurationTextBinding = { "DurationTextBindingObjectAPI" },
@@ -96,6 +101,11 @@ API.PARENTS = {
 	Animation = "Object",
 	Alpha = "Animation",
 	FlipBook = "Animation",
+	Translation = "Animation",
+	LineTranslation = "Translation",
+	Scale = "Animation",
+	LineScale = "Scale",
+	Rotation = "Animation",
 }
 
 local resolved = {}
