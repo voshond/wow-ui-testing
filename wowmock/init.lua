@@ -1931,7 +1931,18 @@ local function InstallClientGlobals()
 	_G.ChatEdit_InsertLink = ChatFrameUtil.InsertLink
 end
 
+-- Drops the previous install's named widgets from _G. Each one reaches the
+-- previous UIParent through its parents, so a single leftover name keeps that
+-- whole client (widgets, timers, closures) alive into the next install.
+local function ForgetNamedObjects()
+	for _, obj in ipairs(registry or {}) do
+		local name = rawget(obj, "__state") and obj.__state.name
+		if type(name) == "string" and rawget(_G, name) == obj then _G[name] = nil end
+	end
+end
+
 function Mock.Install()
+	ForgetNamedObjects()
 	-- Client chat belongs to the mock, not the test runner's stdout, with
 	-- raw arguments: print and then Blizzard_PrintHandler's print handler.
 	Mock.messages = {}
@@ -2018,6 +2029,12 @@ function Mock.Install()
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
+	-- Nothing reaches the previous client any more: free it now, so the
+	-- collector's next threshold follows the new client, not the old one.
+	-- LuaJIT's compiled traces keep the widgets and closures they were
+	-- specialised on, so they go first.
+	if rawget(_G, "jit") then jit.flush() end
+	collectgarbage("collect")
 
 	_G.Secret = Mock.Secret
 	_G.issecretvalue = Mock.IsSecret
