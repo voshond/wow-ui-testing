@@ -76,9 +76,9 @@ the adapter's job.
 | `Shown(r)`, `Alpha(r)`, `IgnoresParentAlpha(r)` | own shown state; own alpha; boolean |
 | `Strata(r)`, `Level(r)`, `Layer(r)` | strata or nil (inherited); frame level; draw layer and sublevel |
 | `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, slice, texCoords }` (`atlas` only while the texture shows it; `texCoords` set after `SetAtlas` are file coordinates, as in the client) |
-| `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, color }` |
+| `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, fillStyle, rotatesTexture, color }`: `value` is the one to draw now (a `SetTimerDuration` bar's for the host clock's time); `fillStyle` is `STANDARD` (nil), `STANDARD_NO_RANGE_FILL`, `REVERSE` or `CENTER`; `rotatesTexture` runs a vertical bar's texture bottom to top |
 | `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV }` |
-| `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect from the bar value |
+| `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect and texture crop from the bar value, over any texture coordinates of its own |
 | `ClipsChildren(r)` *(optional)* | whether the frame clips its children |
 | `Key(r)` *(optional)* | the key that holds `r` on its parent (`Background`), to name unnamed regions in the tree and debug overlay |
 | `Gaps(r)` *(optional)* | the names of calls on `r` the host recorded but did not implement, one per call |
@@ -109,7 +109,7 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   `{ file, texCoords }`, or `{ path, texCoords }` for a local image used as is. The image covers the frame (centre-cropped to its aspect) at the frame's
   alpha times the model alpha, desaturated by the model's desaturation. Without art it's a dashed
   placeholder titled `model: <unit>`; a cleared model draws nothing.
-- **Status bars and text:** status bar fills by value, and font strings with justification, outline and `|c` colour codes.
+- **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline and `|c` colour codes.
 
 Rendering is deterministic: the same scene gives the same SVG.
 

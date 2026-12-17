@@ -9,6 +9,9 @@ return function(options)
 	-- The methods the mock implements; a recorded call to any other is a gap.
 	local loadedMock = package.loaded["wowmock"]
 	local methods = options.methods or (type(loadedMock) == "table" and loadedMock.Methods) or nil
+	-- min, max and value of a bar a timer drives (SetTimerDuration), or nil.
+	local timerValues = options.timerValues or (type(loadedMock) == "table" and loadedMock.TimerValues)
+		or function() return nil end
 
 	local function Plain(value)
 		if isSecret(value) then return reveal(value) end
@@ -193,16 +196,23 @@ return function(options)
 		}
 	end
 
+	-- Enum.StatusBarFillStyle values, by the names Bar(r) gives.
+	local FILL_STYLES = { [0] = "STANDARD", [1] = "STANDARD_NO_RANGE_FILL", [2] = "CENTER", [3] = "REVERSE" }
+
 	function adapter.Bar(region)
 		if adapter.Type(region) ~= "StatusBar" then return nil end
 		local state = State(region)
 		local fill = state.fill and State(state.fill) or {}
+		local min, max, value = timerValues(region)
+		if not min then min, max, value = state.min, state.max, state.value end
 		return {
-			min = Plain(state.min),
-			max = Plain(state.max),
-			value = Plain(state.value),
+			min = Plain(min),
+			max = Plain(max),
+			value = Plain(value),
 			orientation = state.orientation,
 			reverse = state.reverseFill == true,
+			fillStyle = FILL_STYLES[Plain(state.fillStyle)] or Plain(state.fillStyle),
+			rotatesTexture = state.rotatesTexture == true,
 			color = Color(state.color) or Color(fill.vertexColor) or Color(fill.colorTexture),
 			file = state.texture,
 		}

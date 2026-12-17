@@ -78,7 +78,7 @@ describe("wowproof package", function()
 		assert.is_nil(adapter.FillOf(text))
 		assert.is_true(adapter.ClipsChildren(bar))
 		assert.is_false(adapter.ClipsChildren(root))
-		assert.same({ min = 0, max = 10, value = 4, reverse = false, color = { 1, 0, 0, 1 } }, adapter.Bar(bar))
+		assert.same({ min = 0, max = 10, value = 4, reverse = false, rotatesTexture = false, color = { 1, 0, 0, 1 } }, adapter.Bar(bar))
 		local icon = Object("Texture", root, { atlas = "Some-Atlas", texture = "atlas:Some-Atlas" })
 		registry[#registry + 1] = icon
 		assert.equals("Some-Atlas", adapter.Texture(icon).atlas)

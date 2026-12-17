@@ -242,8 +242,25 @@ local function Corners(coords)
 		return { coords[1], coords[2] }, { coords[3], coords[4] }, { coords[5], coords[6] }
 	end
 	local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
-	return { left, top }, { left, bottom }, { right, top }
+	return { left, top }, { left, bottom }, { right, top }, { right, bottom }
 end
+
+-- Maps coordinates in a texture's own UV space (8 values, as a status bar's
+-- Layout:FillRect gives them) through the coordinates it shows (nil for all
+-- of it), so a fill crops an atlas or a SetTexCoord region, not the file.
+local function MapCoords(base, coords)
+	local upperLeft, lowerLeft, upperRight, lowerRight = Corners(base or { 0, 1, 0, 1 })
+	local mapped = {}
+	for index = 1, 8, 2 do
+		local s, t = coords[index], coords[index + 1]
+		for axis = 1, 2 do
+			mapped[index + axis - 1] = upperLeft[axis] * (1 - s) * (1 - t) + upperRight[axis] * s * (1 - t)
+				+ lowerLeft[axis] * (1 - s) * t + lowerRight[axis] * s * t
+		end
+	end
+	return mapped
+end
+Paint.MapCoords = MapCoords
 
 local function NeedsAffine(coords)
 	if not coords or #coords < 4 then return false end
@@ -317,10 +334,15 @@ function Context:DrawTexture(region, rect, alpha)
 	local texture = self.adapter.Texture(region)
 	if not texture then return end
 	-- Like the client, an empty file path draws nothing (Titan's bar backdrop).
-	if texture.file == "" then
+	local empty = texture.file == ""
+	local bar = self.adapter.FillOf and self.adapter.FillOf(region)
+	if empty or bar then
 		local copy = {}
 		for key, value in pairs(texture) do copy[key] = value end
-		copy.file = nil
+		if empty then copy.file = nil end
+		-- Like the client, a status bar sets its fill's texture coordinates
+		-- itself, over any SetTexCoord on the fill.
+		if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
 		texture = copy
 	end
 	self:PaintTexture(texture, rect, alpha)
@@ -387,6 +409,7 @@ function Context:PaintTexture(texture, rect, alpha)
 		return
 	end
 	local image, coords = self:TextureImage(texture)
+	if image and texture.fillCoords then coords = MapCoords(coords, texture.fillCoords) end
 	if image then
 		self:BeginGroup({ alpha = alpha, tint = texture.vertexColor, blend = blend })
 		if texture.slice and image.width then

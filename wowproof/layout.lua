@@ -90,27 +90,55 @@ local function Clamp(value)
 	return value
 end
 
+-- Like the client, an empty range (min == max) shows a full bar, except
+-- with the STANDARD_NO_RANGE_FILL fill style.
+local function FillFraction(info)
+	local low, high, value = info.min or 0, info.max or 1, info.value or 0
+	if high > low then return Clamp((value - low) / (high - low)) end
+	return info.fillStyle == "STANDARD_NO_RANGE_FILL" and 0 or 1
+end
+
+-- The part of the bar the fill covers along its fill axis, as fractions from
+-- the bar's start (left edge, or bottom edge for vertical bars).
+local function FillSpan(info)
+	local fraction = FillFraction(info)
+	if info.fillStyle == "CENTER" then return 0.5 - fraction / 2, 0.5 + fraction / 2 end
+	if info.reverse or info.fillStyle == "REVERSE" then return 1 - fraction, 1 end
+	return 0, fraction
+end
+
+-- The fill's rect, and its texture coordinates in the fill texture's own UV
+-- space (8 values, SetTexCoord corner order): the client shrinks the fill
+-- and crops its texture by the same fraction, so a bar at 35% shows the first
+-- 35% of the texture. A vertical bar with rotatesTexture runs the texture's
+-- U axis from bottom to top.
 function Layout:FillRect(bar)
 	local rect = self:Rect(bar)
 	local info = rect and self.adapter.Bar(bar)
 	if not info then return nil end
-	local low, high, value = info.min or 0, info.max or 1, info.value or 0
-	local fraction = high > low and Clamp((value - low) / (high - low)) or 0
+	local from, to = FillSpan(info)
 	local fill = { left = rect.left, top = rect.top, width = rect.width, height = rect.height }
+	local coords
 	if info.orientation == "VERTICAL" then
-		fill.height = rect.height * fraction
-		if not info.reverse then fill.top = rect.top + rect.height - fill.height end
+		fill.top = rect.top + rect.height * (1 - to)
+		fill.height = rect.height * (to - from)
+		if info.rotatesTexture then
+			coords = { to, 0, from, 0, to, 1, from, 1 }
+		else
+			coords = { 0, 1 - to, 0, 1 - from, 1, 1 - to, 1, 1 - from }
+		end
 	else
-		fill.width = rect.width * fraction
-		if info.reverse then fill.left = rect.left + rect.width - fill.width end
+		fill.left = rect.left + rect.width * from
+		fill.width = rect.width * (to - from)
+		coords = { from, 0, from, 1, to, 0, to, 1 }
 	end
-	return fill
+	return fill, coords
 end
 
 function Layout:Resolve(region)
 	local adapter = self.adapter
 	local bar = adapter.FillOf and adapter.FillOf(region)
-	if bar then return self:FillRect(bar) end
+	if bar then return (self:FillRect(bar)) end
 	local points = adapter.Points(region)
 	local parent = adapter.Parent(region)
 	if #points == 0 then

@@ -77,6 +77,72 @@ describe("wowproof quads", function()
 		assert.equals(4, width)
 	end)
 
+	describe("status bar fills", function()
+		local bar, fill
+
+		before_each(function()
+			frame.width, frame.height = 100, 10
+			scene.adapter.FillOf = function(node) return node.fillOf end
+			bar = scene.Node("StatusBar", frame, { points = { { all = true } }, bar = { min = 0, max = 100, value = 35 } })
+			fill = scene.Node("Texture", bar, { texture = { file = "Bar.tga", texCoords = { 0, 1, 0, 0.5 } } })
+			fill.fillOf = bar
+		end)
+
+		local function FillQuad()
+			local quads = Render({ image = function() return "Bar.png", 64, 8 end }).quads
+			assert.equals(1, #quads)
+			return quads[1]
+		end
+
+		local function Near(expected, got)
+			assert.equals(#expected, #got)
+			for index, value in ipairs(expected) do
+				if math.abs(value - got[index]) > 1e-9 then assert.same(expected, got) end
+			end
+		end
+
+		it("shrinks the fill and crops its texture by the same fraction, over the fill's own texture coordinates", function()
+			local quad = FillQuad()
+			Near({ 0, 0, 0, 10, 35, 0, 35, 10 }, quad.pos)
+			Near({ 0, 0, 0, 1, 0.35, 0, 0.35, 1 }, quad.uv)
+		end)
+
+		it("crops from the end for reverse fill and the REVERSE style", function()
+			bar.bar.reverse = true
+			Near({ 65, 0, 65, 10, 100, 0, 100, 10 }, FillQuad().pos)
+			Near({ 0.65, 0, 0.65, 1, 1, 0, 1, 1 }, FillQuad().uv)
+			bar.bar.reverse, bar.bar.fillStyle = false, "REVERSE"
+			Near({ 0.65, 0, 0.65, 1, 1, 0, 1, 1 }, FillQuad().uv)
+		end)
+
+		it("grows the CENTER style from the middle", function()
+			bar.bar.fillStyle = "CENTER"
+			local quad = FillQuad()
+			Near({ 32.5, 0, 32.5, 10, 67.5, 0, 67.5, 10 }, quad.pos)
+			Near({ 0.325, 0, 0.325, 1, 0.675, 0, 0.675, 1 }, quad.uv)
+		end)
+
+		it("fills vertical bars from the bottom and rotates their texture on request", function()
+			frame.width, frame.height = 10, 100
+			bar.bar.orientation = "VERTICAL"
+			local quad = FillQuad()
+			Near({ 0, 65, 0, 100, 10, 65, 10, 100 }, quad.pos)
+			Near({ 0, 0.65, 0, 1, 1, 0.65, 1, 1 }, quad.uv)
+			bar.bar.rotatesTexture = true
+			Near({ 0.35, 0, 0, 0, 0.35, 1, 0, 1 }, FillQuad().uv)
+			bar.bar.reverse = true
+			Near({ 0, 0, 0, 35, 10, 0, 10, 35 }, FillQuad().pos)
+			Near({ 1, 0, 0.65, 0, 1, 1, 0.65, 1 }, FillQuad().uv)
+		end)
+
+		it("shows an empty range full, except with STANDARD_NO_RANGE_FILL", function()
+			bar.bar.max, bar.bar.value = 0, 0
+			Near({ 0, 0, 0, 10, 100, 0, 100, 10 }, FillQuad().pos)
+			bar.bar.fillStyle = "STANDARD_NO_RANGE_FILL"
+			assert.equals(0, #Render({ image = function() return "Bar.png", 64, 8 end }).quads)
+		end)
+	end)
+
 	local font = SystemFont()
 	if font then
 		it("measures text with the font's own advances and kerning", function()
