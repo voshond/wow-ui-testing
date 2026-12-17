@@ -20,6 +20,7 @@ steps run at the end of Install / InstallUI, before the API is enforced.
 local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
+local World = require("wowmock.world")
 local ClientData = require("wowmock.clientdata")
 Mock.API = API
 Mock.State = State
@@ -1830,9 +1831,10 @@ local function ShownChain(obj)
 end
 
 -- Moves the clock `seconds` forward in steps of about `step` seconds (default
--- 0.1), like the client's frame loop: each step runs the C_Timer.After
--- callbacks that came due, the OnUpdate scripts of visible frames, then the
--- animation groups playing on visible regions.
+-- 0.1), like the client's frame loop: each step moves the player
+-- (State.SetSpeed), runs the C_Timer.After callbacks that came due, the
+-- OnUpdate scripts of visible frames, then the animation groups playing on
+-- visible regions.
 function Mock.Advance(seconds, step)
 	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
 	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
@@ -1840,6 +1842,7 @@ function Mock.Advance(seconds, step)
 	for index = 1, steps do
 		Mock.time = start + seconds * index / steps
 		Mock.tickTime = elapsed
+		World.Step(elapsed)
 		RunDueTimers()
 		for _, obj in ipairs(registry) do
 			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
@@ -2038,7 +2041,7 @@ local function InstallClientGlobals()
 			end
 		end,
 	}
-	Mock.level, Mock.money, Mock.zone, Mock.subZone = 60, 0, "Stormwind City", ""
+	Mock.level, Mock.money = 60, 0
 	-- Mock.xp / Mock.xpMax, Mock.resting and Mock.inPetBattle drive the
 	-- experience and pet battle answers (Titan's XP and bar setup reads them).
 	Mock.xp, Mock.xpMax, Mock.resting, Mock.inPetBattle = 1200, 5000, false, false
@@ -2048,8 +2051,6 @@ local function InstallClientGlobals()
 	_G.GetXPExhaustion = function() return nil end
 	_G.C_PetBattles = { IsInBattle = function() return Mock.inPetBattle end }
 	_G.GetMoney = function() return Mock.money end
-	_G.GetZoneText = function() return Mock.zone end
-	_G.GetSubZoneText = function() return Mock.subZone end
 	_G.GetBindLocation = function() return Mock.zone end
 	_G.GetAverageItemLevel = function() return 0, 0, 0 end
 	_G.RequestTimePlayed = noop
@@ -2676,6 +2677,8 @@ function Mock.Install()
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
+	-- Position, zone and map data (wowmock/world.lua).
+	World.Install(Mock)
 	require("wowmock.templates")()
 	-- Blizzard's own SharedXMLBase and SharedXML (wowmock/blizzard.lua).
 	local Blizzard = require("wowmock.blizzard")
