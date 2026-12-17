@@ -117,4 +117,108 @@ describe("wowmock Blizzard aura buttons", function()
 		made:SetIcon(icon)
 		assert.same({}, made.__calls)
 	end)
+
+	describe("container assigning the unit's auras", function()
+		local State = Mock.State
+		local container
+
+		-- A container whose groups give each button an icon and a cooldown.
+		local function Container(unit)
+			container = CreateFrame("AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+			local function Init(button)
+				button:SetIcon(button:CreateTexture())
+				button:SetDurationCooldown(CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate"))
+			end
+			container:AddAuraGroup("buffs", "HELPFUL", { initializeFrame = Init, maxFrameCount = 3 })
+			container:AddAuraGroup("debuffs", "HARMFUL", { initializeFrame = Init })
+			if unit then container:SetUnit(unit) end
+			return container
+		end
+
+		-- The icons a group's shown buttons display, in order, and its hidden count.
+		local function Shown(key)
+			local icons, hidden = {}, 0
+			for index = 1, container:GetAuraGroupFrameCount(key) do
+				local button = container:GetAuraGroupFrame(key, index)
+				if button:IsShown() then
+					icons[#icons + 1] = button:GetIcon():GetTexture()
+				else
+					hidden = hidden + 1
+				end
+			end
+			return icons, hidden
+		end
+
+		it("shows one button per matching aura in order on SetUnit, up to the group's maximum", function()
+			for icon = 1, 4 do State.AddAura("target", { icon = icon, duration = 10 }) end
+			State.AddAura("target", { icon = 99, isHarmful = true })
+			Container("target")
+			assert.same({ { 1, 2, 3 }, 7 }, { Shown("buffs") })
+			assert.same({ { 99 }, 9 }, { Shown("debuffs") })
+			local _, aura = container:GetAuraGroupFrame("buffs", 1):GetAuraInstance()
+			assert.equals(AuraContainerAuraDataType.Aura, aura.auraType)
+
+			container:SetAuraGroupMaxFrameCount("buffs", 2)
+			assert.same({ 1, 2 }, (Shown("buffs")))
+			container:SetAuraGroupEnabled("debuffs", false)
+			assert.same({}, (Shown("debuffs")))
+		end)
+
+		it("follows UNIT_AURA as auras are added, updated and removed", function()
+			Container("target")
+			assert.same({ {}, 10 }, { Shown("buffs") })
+			local renew = State.AddAura("target", { icon = 135953, duration = 15 })
+			local shield = State.AddAura("target", { icon = 135940, duration = 30 })
+			assert.same({ 135953, 135940 }, (Shown("buffs")))
+
+			local button = container:GetAuraGroupFrame("buffs", 1)
+			Mock.Advance(5)
+			State.UpdateAura("target", renew, { icon = 135954, duration = 15 })
+			assert.same({ 135954, 135940 }, (Shown("buffs")))
+			local info = adapter.Cooldown(button:GetDurationCooldown())
+			assert.same({ GetTime(), 15 }, { info.start, info.duration })
+
+			State.RemoveAura("target", renew)
+			assert.same({ { 135940 }, 9 }, { Shown("buffs") })
+			State.RemoveAura("target", shield)
+			assert.same({}, (Shown("buffs")))
+		end)
+
+		it("ignores other units and rereads its own on UpdateAllAuras", function()
+			Container("target")
+			State.AddAura("focus", { icon = 7 })
+			assert.same({}, (Shown("buffs")))
+			container.__state.unit = "focus"
+			container:UpdateAllAuras()
+			assert.same({ 7 }, (Shown("buffs")))
+		end)
+
+		it("flows the shown buttons by layout index and sizes the container to them", function()
+			for icon = 1, 3 do State.AddAura("player", { icon = icon }) end
+			State.AddAura("player", { icon = 9, isHarmful = true })
+			Container()
+			container:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+			container:SetAuraGroupLayout("buffs", { elementWidth = 20, elementHeight = 20, elementSpacing = 2, layoutIndex = 2 })
+			container:SetAuraGroupLayout("debuffs", { elementWidth = 30, elementHeight = 30, layoutIndex = 1 })
+			container:SetFlowLayoutMaximumLineSize(80)
+			container:SetUnit("player")
+			local function Point(key, index)
+				local _, _, _, x, y = container:GetAuraGroupFrame(key, index):GetPoint(1)
+				return { x, y }
+			end
+			assert.same({ 0, 0 }, Point("debuffs", 1))
+			assert.same({ 30, 0 }, Point("buffs", 1))
+			assert.same({ 52, 0 }, Point("buffs", 2))
+			-- The third buff no longer fits on the line of 80.
+			assert.same({ 0, -30 }, Point("buffs", 3))
+			assert.same({ 72, 50 }, { container:GetSize() })
+		end)
+
+		it("builds another batch of buttons when a group runs out", function()
+			for icon = 1, 12 do State.AddAura("player", { icon = icon, isHarmful = true }) end
+			Container("player")
+			assert.equals(20, container:GetAuraGroupFrameCount("debuffs"))
+			assert.equals(12, #Shown("debuffs"))
+		end)
+	end)
 end)

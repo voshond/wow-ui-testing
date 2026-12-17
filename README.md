@@ -195,9 +195,16 @@ Blizzard.Load("Blizzard_AuraContainer", { files = {
   icon texture gets the aura's icon, the cooldown its duration, and the proof
   draws both. Without an aura the button hides, as in the client.
 - A native aura container (`CustomAuraContainerTemplate`) makes its buttons
-  from the template once it is loaded. The container stays the mock's own: it
-  assigns no auras to its buttons, and its stand-ins for the dispel, count
-  and duration text methods stay on top of Blizzard's.
+  from the template once it is loaded. Then `SetUnit`, `UpdateAllAuras`,
+  `UNIT_AURA` and the group setters give each enabled group's buttons the
+  unit's auras from `Mock.State`, in order, filtered by the group's filter
+  string and up to its `maxFrameCount`. The other buttons hide. Blizzard's
+  flow layout (`AnchorUtil.FlowLayoutMixin`) places the shown buttons by the
+  group layouts and sizes the container to them; slots stay where their host
+  anchors them. The container ignores sort methods and candidate filters,
+  and its stand-ins for the dispel, count and duration text methods stay on
+  top of Blizzard's. The fixture scenario `auras` draws such a container:
+  `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua auras --at 3`.
 - The mock opens no pandemic windows
   (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil) and has no aura
   tooltip yet: hovering a button with an aura raises an error.

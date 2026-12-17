@@ -49,7 +49,7 @@ describe("wowproof render cli", function()
 		assert.is_true(Has(Run("pan --out " .. dir), "2 snapshots, 0 failed\n"))
 		local output, code = Run("--out " .. dir)
 		assert.equals(0, code, output)
-		assert.is_true(Has(output, "3 snapshots, 0 failed: " .. dir .. "/index.html"), output)
+		assert.is_true(Has(output, "4 snapshots, 0 failed: " .. dir .. "/index.html"), output)
 	end)
 
 	it("writes the frame tree with --tree and the overlay with --debug", function()
@@ -93,6 +93,26 @@ describe("wowproof render cli", function()
 		Run("pulse --at 1 --out " .. dir)
 		local peak = Raster.Read(dir .. "/pulse.quads.txt")
 		assert.is_true(Has(peak, "pos=20,20,20,80,80,20,80,80 uv=0,0,0,1,1,0,1,1 colors=1,0.5,0,1/"), peak)
+	end)
+
+	it("draws a native aura container's icons with swipes that --at moves", function()
+		-- Swipe triangles have three corners; rectangles have four.
+		local function Triangles(quads)
+			local count = 0
+			for pos in quads:gmatch("pos=([%d.,-]+)") do
+				if select(2, pos:gsub(",", "")) == 5 then count = count + 1 end
+			end
+			return count
+		end
+		local output, code = Run("auras --tree --at 1 --out " .. dir)
+		assert.equals(0, code, output)
+		local tree = Raster.Read(dir .. "/auras.tree.txt")
+		assert.is_true(Has(tree, "anchor TOPLEFT to FixtureAuras TOPLEFT 72,0"), tree)
+		assert.is_true(Has(tree, "AuraContainer FixtureAuras  x=20 y=20 w=104 h=32"), tree)
+		local early = Triangles(Raster.Read(dir .. "/auras.quads.txt"))
+		Run("auras --at 3 --out " .. dir)
+		local late = Triangles(Raster.Read(dir .. "/auras.quads.txt"))
+		assert.is_true(late > 0 and late < early, early .. " then " .. late)
 	end)
 
 	it("rejects unknown scenarios, options and configs without a proof section", function()
