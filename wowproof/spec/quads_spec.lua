@@ -1,0 +1,102 @@
+local Layout = require("wowproof.layout")
+local Paint = require("wowproof.paint")
+local Quads = require("wowproof.quads")
+local Rasterize = require("wowproof.rasterize")
+local Glyphs = require("wowproof.glyphs")
+local FakeScene = require("wowproof.spec.fake_scene")
+
+local function SystemFont()
+	local pipe = io.popen("fc-match -f '%{file}' sans 2>/dev/null")
+	local file = pipe and pipe:read("*a")
+	if pipe then pipe:close() end
+	if file and file:match("%.[ot]tf$") then return file end
+	return nil
+end
+
+describe("wowproof quads", function()
+	local scene, frame
+
+	before_each(function()
+		scene = FakeScene.New()
+		frame = scene.Node("Frame", scene.screen, {
+			name = "Frame", width = 4, height = 2, points = { { point = "TOPLEFT", x = 0, y = 0 } },
+		})
+	end)
+
+	local function Render(options)
+		options = options or {}
+		options.adapter, options.root = scene.adapter, frame
+		options.layout = Layout.New(scene.adapter, { width = 400, height = 300 })
+		options.pad = 0
+		options.context = Quads.Context
+		options.background = options.background or "#000000"
+		return Paint.Render(options)
+	end
+
+	local function Pixel(rgba, width, x, y)
+		local offset = (y * width + x) * 4
+		return rgba:byte(offset + 1), rgba:byte(offset + 2), rgba:byte(offset + 3)
+	end
+
+	it("emits colour textures as quads with corner colours", function()
+		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 0, 0, 0.5 } } })
+		local quads = Render().quads
+		assert.equals(1, #quads)
+		assert.same({ 0, 0, 0, 2, 4, 0, 4, 2 }, quads[1].pos)
+		assert.same({ 1, 0, 0, 0.5 }, quads[1].colors[1])
+	end)
+
+	it("runs horizontal gradients left to right and vertical ones bottom to top", function()
+		local texture = scene.Node("Texture", frame, { points = { { all = true } },
+			texture = { gradient = { orientation = "HORIZONTAL", from = { 1, 0, 0, 1 }, to = { 0, 0, 1, 1 } } } })
+		local rgba, width = Rasterize.Render(Render(), 1)
+		assert.is_true(select(1, Pixel(rgba, width, 0, 0)) > 150)
+		assert.is_true(select(3, Pixel(rgba, width, 3, 0)) > 150)
+		texture.texture.gradient.orientation = "VERTICAL"
+		rgba, width = Rasterize.Render(Render(), 1)
+		assert.is_true(select(3, Pixel(rgba, width, 0, 0)) > 100)
+		assert.is_true(select(1, Pixel(rgba, width, 0, 1)) > 100)
+	end)
+
+	it("adds ADD textures instead of screening them", function()
+		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 0.5, 0.5, 0.5, 1 } } })
+		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 0.25, 0.75, 0, 1 }, blend = "ADD" } })
+		local rgba, width = Rasterize.Render(Render(), 1)
+		local r, g, b = Pixel(rgba, width, 1, 1)
+		assert.same({ 191, 255, 128 }, { r, g, b })
+	end)
+
+	it("clips quads to their clip rect", function()
+		frame.clips = true
+		scene.adapter.ClipsChildren = function(node) return node.clips == true end
+		scene.Node("Texture", frame, { width = 8, height = 2, points = { { point = "TOPLEFT", x = 2, y = 0 } },
+			texture = { color = { 1, 1, 1, 1 } } })
+		local rgba, width = Rasterize.Render(Render(), 1)
+		assert.equals(0, (Pixel(rgba, width, 1, 0)))
+		assert.equals(255, (Pixel(rgba, width, 3, 0)))
+		assert.equals(4, width)
+	end)
+
+	local font = SystemFont()
+	if font then
+		it("measures text with the font's own advances and kerning", function()
+			local sized = Glyphs.Sized(font, 20)
+			assert.is_true(Glyphs.Width(sized, "WWW") > Glyphs.Width(sized, "iii"))
+			assert.equals(Glyphs.Width(sized, "ab"), Glyphs.Width(sized, "a") + Glyphs.Width(sized, "b") + Glyphs.Kerning(sized,
+				Glyphs.Glyph(sized, 97).index, Glyphs.Glyph(sized, 98).index))
+		end)
+
+		it("draws glyph quads and breaks lines at |n", function()
+			frame.width, frame.height = 60, 40
+			scene.Node("FontString", frame, { points = { { all = true } }, text = { text = "Ab|nCd", size = 10 } })
+			local result = Render({ fontFile = function() return font end })
+			local tops = {}
+			for _, quad in ipairs(result.quads) do
+				assert.is_true(quad.glyph)
+				tops[#tops + 1] = quad.pos[2]
+			end
+			assert.equals(4, #result.quads)
+			assert.is_true(tops[3] > tops[1] + 5)
+		end)
+	end
+end)
