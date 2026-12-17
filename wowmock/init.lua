@@ -1508,13 +1508,15 @@ function Mock.RunTimers()
 end
 
 local function RunDueTimers()
-	local due, waiting = {}, {}
-	for _, timer in ipairs(Mock.timers) do
-		local list = timer.due <= Mock.time and due or waiting
-		list[#list + 1] = timer
+	for _, key in ipairs({ "blizzardTimers", "timers" }) do
+		local due, waiting = {}, {}
+		for _, timer in ipairs(Mock[key]) do
+			local list = timer.due <= Mock.time and due or waiting
+			list[#list + 1] = timer
+		end
+		Mock[key] = waiting
+		for _, timer in ipairs(due) do timer.callback() end
 	end
-	Mock.timers = waiting
-	for _, timer in ipairs(due) do timer.callback() end
 end
 
 local function ShownChain(obj)
@@ -1731,7 +1733,6 @@ local function InstallClientGlobals()
 	-- AceGUI's edit boxes hooksecurefunc.
 	_G.ChatFrameUtil = { DisplayTimePlayed = noop, InsertLink = function() return false end }
 	_G.ChatEdit_InsertLink = ChatFrameUtil.InsertLink
-	_G.GameTooltip = NewObject("GameTooltip", UIParent, "GameTooltip")
 end
 
 function Mock.Install()
@@ -1754,22 +1755,27 @@ function Mock.Install()
 	Mock.registeredEvents = {}
 	-- C_Timer callbacks wait until a spec runs them (Mock.RunTimers) or the
 	-- clock reaches them (Mock.Advance). A ticker schedules its next tick when
-	-- one runs.
-	Mock.timers = {}
-	local function Schedule(seconds, callback)
-		Mock.timers[#Mock.timers + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
+	-- one runs. Timers Blizzard's own code starts while Mock.Install loads it
+	-- (SmoothStatusBar's ticker) stay in Mock.blizzardTimers, which only
+	-- Mock.Advance runs, so Mock.timers holds the addon's alone.
+	Mock.timers, Mock.blizzardTimers = {}, {}
+	local function TimerList() return Mock.loadingBlizzard and "blizzardTimers" or "timers" end
+	local function Schedule(seconds, callback, key)
+		local list = Mock[key or TimerList()]
+		list[#list + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
 	end
 	local function NewTicker(seconds, callback, iterations)
+		local list = TimerList()
 		local handle, ticks = { cancelled = false }, 0
 		function handle:Cancel() self.cancelled = true end
 		function handle:IsCancelled() return self.cancelled end
 		local function Tick()
 			if handle.cancelled then return end
 			ticks = ticks + 1
-			if not iterations or ticks < iterations then Schedule(seconds, Tick) else handle.cancelled = true end
+			if not iterations or ticks < iterations then Schedule(seconds, Tick, list) else handle.cancelled = true end
 			callback(handle)
 		end
-		Schedule(seconds, Tick)
+		Schedule(seconds, Tick, list)
 		return handle
 	end
 	_G.C_Timer = {
@@ -2309,7 +2315,13 @@ function Mock.Install()
 	-- Blizzard's own SharedXMLBase and SharedXML (wowmock/blizzard.lua).
 	local Blizzard = require("wowmock.blizzard")
 	Blizzard.Install()
-	Blizzard.LoadDefault()
+	Mock.loadingBlizzard = true
+	local loaded, err = pcall(Blizzard.LoadDefault)
+	Mock.loadingBlizzard = false
+	if not loaded then error(err, 0) end
+	-- Blizzard_GameTooltip's GameTooltip (GameTooltipTemplate, wowmock/templates.lua).
+	local tooltipTemplate = Mock.templates.SharedTooltipTemplate and "GameTooltipTemplate"
+	_G.GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent, tooltipTemplate)
 	if rawget(_G, "setprinthandler") then setprinthandler(Chat) end
 	-- Opening a menu takes the engine's menu system: the mock keeps the
 	-- context menu's description (Mock.contextMenu) instead.

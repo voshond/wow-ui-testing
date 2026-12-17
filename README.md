@@ -116,8 +116,9 @@ Mock.Advance(2.5)
   arguments, refused secrets and protected calls in combat raise errors.
   `Mock.API.UseSnapshot(path)` switches builds.
 - `Mock.RunTimers()` runs every pending `C_Timer` callback at once
-  (`After`, `NewTimer`, and one tick of each `NewTicker`; Blizzard's
-  `SmoothStatusBar.lua` keeps a ticker of its own in `Mock.timers`).
+  (`After`, `NewTimer`, and one tick of each `NewTicker`). Timers Blizzard's
+  own code starts while the mock loads it (`SmoothStatusBar.lua`'s ticker) wait
+  in `Mock.blizzardTimers` instead, which only `Mock.Advance` runs.
   `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
   seconds and runs the timers that came due, the `OnUpdate` scripts of
   visible frames and the animation groups of visible regions on each step.

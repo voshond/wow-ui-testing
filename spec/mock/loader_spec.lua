@@ -43,15 +43,16 @@ describe("wowmock loader", function()
 		assert.is_true(Mock.registeredEvents.PLAYER_LOGIN)
 	end)
 
-	-- Blizzard_SharedXML's SmoothStatusBar.lua keeps a ticker of its own.
+	-- Blizzard_SharedXML's SmoothStatusBar.lua keeps a ticker of its own, in
+	-- Mock.blizzardTimers.
 	it("holds C_Timer.After callbacks until a spec runs them", function()
-		local blizzard = #Mock.timers
+		assert.equals(1, #Mock.blizzardTimers)
 		Mock.FireEvent("ADDON_LOADED", "SampleAddon")
 		assert.is_nil(ns.timerRan)
-		assert.equals(blizzard + 1, #Mock.timers)
+		assert.equals(1, #Mock.timers)
 		Mock.RunTimers()
 		assert.is_true(ns.timerRan)
-		assert.equals(blizzard, #Mock.timers)
+		assert.equals(0, #Mock.timers)
 	end)
 
 	it("runs C_Timer tickers until they are cancelled or their iterations are done", function()
@@ -70,7 +71,6 @@ describe("wowmock loader", function()
 
 	it("advances the clock, running due timers and visible frames' OnUpdate", function()
 		local fired, updates = {}, { shown = 0, hidden = 0 }
-		local blizzard = #Mock.timers
 		C_Timer.After(1, function() fired[#fired + 1] = GetTime() end)
 		C_Timer.After(5, function() fired[#fired + 1] = "late" end)
 		local shown = CreateFrame("Frame", nil, UIParent)
@@ -84,7 +84,7 @@ describe("wowmock loader", function()
 		assert.equals(start + 1.5, GetTime())
 		assert.same(1, #fired)
 		assert.is_true(math.abs(fired[1] - (start + 1)) < 1e-9)
-		assert.equals(blizzard + 1, #Mock.timers)
+		assert.equals(1, #Mock.timers)
 		assert.is_true(math.abs(updates.shown - 1.5) < 1e-9)
 		assert.equals(0, updates.hidden)
 	end)
