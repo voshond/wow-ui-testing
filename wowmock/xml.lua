@@ -10,7 +10,8 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
                                  children's OnLoad runs before their parent's
   <Font>                         a font object
 
-Elements the mock has no model for (backdrops, insets, ...) are skipped.
+Frames and regions get their mixin= and secureMixin= tables first. Elements
+the mock has no model for (backdrops, insets, ...) are skipped.
 ]]
 local Mock = require("wowmock")
 local Methods = Mock.Methods
@@ -128,7 +129,20 @@ local function Dimension(element)
 	return tonumber(source.attributes.x), tonumber(source.attributes.y)
 end
 
+-- mixin="AMixin, BMixin" and secureMixin copy each named global table's
+-- fields into the region before its content and scripts, like Mixin().
+local function ApplyMixins(region, element)
+	for _, key in ipairs({ "mixin", "secureMixin" }) do
+		for name in (element.attributes[key] or ""):gmatch("[^,%s]+") do
+			local mixin = rawget(_G, name)
+			if type(mixin) ~= "table" then error(element.tag .. " names no mixin " .. name, 0) end
+			for field, value in pairs(mixin) do rawset(region, field, value) end
+		end
+	end
+end
+
 local function ApplyLayout(region, element)
+	ApplyMixins(region, element)
 	local attributes = element.attributes
 	if attributes.hidden then region.__state.shown = not True(attributes.hidden) end
 	if attributes.alpha then region:SetAlpha(tonumber(attributes.alpha)) end

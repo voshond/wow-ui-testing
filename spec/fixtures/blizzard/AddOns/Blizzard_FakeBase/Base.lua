@@ -1,0 +1,1 @@
+FakeLog = { "Base" }

@@ -1,0 +1,11 @@
+<Ui>
+	<Script>
+		FakeBaseMixin = { kind = "base" }
+		function FakeBaseMixin:OnLoad() self.loadedKind = self.kind end
+		FakeMixin = { kind = "fake" }
+	</Script>
+	<Frame name="FakeTemplate" mixin="FakeBaseMixin" virtual="true">
+		<Scripts><OnLoad method="OnLoad"/></Scripts>
+	</Frame>
+	<Frame name="FakeFrame" inherits="FakeTemplate" mixin="FakeMixin"/>
+</Ui>
