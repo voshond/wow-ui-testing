@@ -44,6 +44,19 @@ workers run, so a memory-capped `systemd-run --scope` that stops every process
 still gets the summary and a non-zero exit. Lua 5.1 works as well as LuaJIT, except for
 specs that load the BLP decoder, the quad painter or the text measurer.
 
+Each `-j` worker needs as much memory as its spec file's largest client:
+about 50 MB for a small addon, and 0.5 to 0.9 GB for a spec that builds a
+raid of unit frames. `--times` with `-j` prints each file's peak in MB. On a
+16 GB machine, run one suite at a time in a capped scope with `-j 4`:
+
+```sh
+systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 luajit wowtest/cli.lua -j 4
+```
+
+The largest consumer suite measured (1241 specs, one spec file at 3.7 GB)
+peaks at 3.7 GB in total that way. Without the cap, `-j` starts one worker per
+CPU and can run the machine out of memory.
+
 ## Configuring wowtest
 
 `wowtest/cli.lua` reads `wut.config.lua` (or `tests/wut.config.lua`, or the
