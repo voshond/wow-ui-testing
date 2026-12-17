@@ -25449,6 +25449,7 @@ return {
 			["ScrollingEditBoxMixin.SetFontObject"] = "Interface/AddOns/Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
 			["ScrollingEditBoxMixin.SetText"] = "Interface/AddOns/Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
 			["ScrollingEditBoxMixin.SetTextColor"] = "Interface/AddOns/Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
+			["ScrollingEditBoxMixin.SetTextInsets"] = "Interface/AddOns/Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
 			ScrollingEdit_OnCursorChanged = "Interface/AddOns/Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.lua",
 			ScrollingEdit_OnLoad = "Interface/AddOns/Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.lua",
 			ScrollingEdit_OnTextChanged = "Interface/AddOns/Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.lua",
