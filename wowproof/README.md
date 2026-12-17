@@ -110,6 +110,7 @@ the adapter's job.
 | `Masks(r)` *(optional)* | the mask textures added to texture `r` (`AddMaskTexture`), in the order they were added; an empty list or nil for none |
 | `NamedColor(name)` *(optional)* | `{ r, g, b, a }` for a `\|cnNAME:` colour code, or nil to keep the current colour |
 | `Line(r)` *(optional)* | nil, or for lines `{ startPoint, endPoint, thickness }`: each end `{ point, relativeTo, x, y }` (`relativeTo` nil for the parent) or nil while unset; `thickness` in the line's units, 1 by default |
+| `Transform(r)` *(optional)* | nil, or the animations playing on `r` as `{ x, y, scaleX, scaleY, origin, rotation, rotationOrigin }`: translation in `r`'s units, scale around `origin` (`{ point, x, y }`, the centre when nil), and `rotation` in radians (counterclockwise) around `rotationOrigin`. Translation and scale move the rects of `r` and its children; rotation turns the quad of `r` itself when it is a texture or line |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.

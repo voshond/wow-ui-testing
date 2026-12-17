@@ -99,9 +99,11 @@ Mock.Advance(2.5)
   start and end delays, smoothing, `REPEAT` and `BOUNCE`, reverse play,
   `Pause`, `Finish` and `SetToFinalAlpha`, with `OnPlay`, `OnUpdate`,
   `OnLoop`, `OnPause`, `OnStop` and `OnFinished` on time. Alpha, Translation,
-  Scale and FlipBook change what the proof draws; Rotation only sets state
-  (`Mock.AnimationState(region)`). Like the client, `GetRect` and anchors
-  ignore animations, and children move and scale with their parent.
+  Scale, Rotation and FlipBook change what the proof draws
+  (`Mock.AnimationState(region)`). Rotation turns a texture's or line's own
+  quad counterclockwise around its origin, on the quad backend. Like the
+  client, `GetRect` and anchors ignore animations, and children move and
+  scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
 - Font strings measure their text with `wowproof.text`, the measurer the

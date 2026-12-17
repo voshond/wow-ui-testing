@@ -79,6 +79,21 @@ function Layout:Transform(node, transform, rect)
 	}
 end
 
+-- A Rotation animation playing on the region itself: its angle in radians
+-- (counterclockwise) and the point it turns around, the origin point of its
+-- drawn rect; nil when it doesn't turn. Its rect stays unturned.
+function Layout:Rotation(region)
+	local transform = self.adapter.Transform and self.adapter.Transform(region)
+	local radians = transform and transform.rotation
+	local rect = radians and radians ~= 0 and self:Rect(region)
+	if not rect then return nil end
+	local origin = transform.rotationOrigin or { "CENTER", 0, 0 }
+	local fraction = FRACTIONS[origin[1]] or FRACTIONS.CENTER
+	local scale = self:Scale(region)
+	return radians, rect.left + fraction[1] * rect.width + (origin[2] or 0) * scale,
+		rect.top + fraction[2] * rect.height - (origin[3] or 0) * scale
+end
+
 -- Where a region draws: its static rect moved by the animations playing on
 -- it and on its parents, like the client's render transforms. Regions anchored
 -- to an animated region that is not their parent stay put.
