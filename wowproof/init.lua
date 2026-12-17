@@ -3,10 +3,11 @@ local Layout = require("wowproof.layout")
 local Paint = require("wowproof.paint")
 local Raster = require("wowproof.raster")
 local Sheet = require("wowproof.sheet")
+local Tree = require("wowproof.tree")
 
 local Proof = {}
 Proof.__index = Proof
-Proof.Scene, Proof.Layout, Proof.Paint, Proof.Raster, Proof.Sheet = Scene, Layout, Paint, Raster, Sheet
+Proof.Scene, Proof.Layout, Proof.Paint, Proof.Raster, Proof.Sheet, Proof.Tree = Scene, Layout, Paint, Raster, Sheet, Tree
 
 function Proof.New(options)
 	options = options or {}
@@ -106,7 +107,7 @@ function Proof:Render(region, options)
 	options = options or {}
 	local layout = Layout.New(self.adapter, self.screen)
 	if self.settle then self.settle(layout, region) end
-	return Paint.Render({
+	local svg, info = Paint.Render({
 		adapter = self.adapter,
 		layout = layout,
 		root = region,
@@ -119,6 +120,8 @@ function Proof:Render(region, options)
 		font = function(file) return self:Font(file) end,
 		model = function(info) return self.assets.models and self.assets.models(info) end,
 	})
+	info.layout = layout
+	return svg, info
 end
 
 function Proof:Snapshot(region, name, options)
@@ -126,8 +129,14 @@ function Proof:Snapshot(region, name, options)
 	local svg, info = self:Render(region, options)
 	Raster.MakeDir(self.outDir)
 	local base = self.outDir .. "/" .. FileName(name)
-	local entry = { name = name, svg = base .. ".svg", width = info.width, height = info.height, regions = info.regions }
+	local entry = { name = name, svg = base .. ".svg", width = info.width, height = info.height, regions = info.regions,
+		gaps = Tree.Gaps(self.adapter, region) }
 	Raster.Write(entry.svg, svg)
+	if options.tree then
+		entry.tree = base .. ".tree.txt"
+		local view = { left = info.left, top = info.top, scale = self.png and (options.scale or self.scale) or 1 }
+		Raster.Write(entry.tree, Tree.Render(self.adapter, info.layout, region, view))
+	end
 	if self.png then
 		local fonts = self.assets.fonts and self.assets.fonts.dirs
 		self.fontConfig = self.fontConfig or Raster.FontConfig(fonts, self.cacheDir)

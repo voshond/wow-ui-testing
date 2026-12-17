@@ -1,4 +1,6 @@
 local Scene = require("wowproof.scene")
+local Layout = require("wowproof.layout")
+local Tree = require("wowproof.tree")
 
 local Paint = {}
 
@@ -651,9 +653,20 @@ function Context:DrawText(region, rect, alpha)
 	self:Emit(self:TextMarkup(x, y, style, ANCHORS[justify] or "middle", Spans(segments, alpha)))
 end
 
-function Context:DrawOutline(region, rect)
-	self:Emit(string.format('<rect %s fill="none" stroke="#ff00ff" stroke-opacity="0.6" stroke-width="0.5"><title>%s</title></rect>',
-		RectAttributes(rect), Escape(self.adapter.Name(region) or self.adapter.Type(region))))
+-- Debug overlay: a red border around the region and a green dot on each of
+-- its own anchor points (TOPLEFT and BOTTOMRIGHT for SetAllPoints).
+function Context:DrawDebug(region, rect)
+	local label = Escape(Tree.Label(self.adapter, region))
+	self:Emit(string.format('<rect %s fill="none" stroke="#ff0000" stroke-opacity="0.8" stroke-width="0.5"><title>%s</title></rect>',
+		RectAttributes(rect), label))
+	for _, point in ipairs(self.adapter.Points(region)) do
+		local names = point.all and { "TOPLEFT", "BOTTOMRIGHT" } or { point.point }
+		for _, name in ipairs(names) do
+			local fraction = Layout.FRACTIONS[name]
+			self:Emit(string.format('<circle cx="%s" cy="%s" r="1.5" fill="#00ff00"><title>%s %s</title></circle>',
+				Number(rect.left + fraction[1] * rect.width), Number(rect.top + fraction[2] * rect.height), label, name))
+		end
+	end
 end
 
 function Paint.Render(options)
@@ -709,7 +722,7 @@ function Paint.Render(options)
 		if clipped then context:Emit("</g>") end
 	end
 	if options.debug then
-		for _, entry in ipairs(entries) do context:DrawOutline(entry.region, entry.rect) end
+		for _, entry in ipairs(entries) do context:DrawDebug(entry.region, entry.rect) end
 	end
 
 	local pad = options.pad or 8
@@ -725,7 +738,7 @@ function Paint.Render(options)
 		Number(view.left), Number(view.top), width, height, options.background or "#14171c")
 	for _, markup in ipairs(context.body) do out[#out + 1] = markup end
 	out[#out + 1] = "</svg>\n"
-	return table.concat(out, "\n"), { width = width, height = height, regions = #entries }
+	return table.concat(out, "\n"), { width = width, height = height, left = view.left, top = view.top, regions = #entries }
 end
 
 return Paint
