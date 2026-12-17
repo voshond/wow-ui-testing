@@ -228,7 +228,12 @@ function Methods:SetMouseMotionEnabled(enabled)
 	self.__state.mouseMotionEnabled = enabled
 	self.__calls[#self.__calls + 1] = { "SetMouseMotionEnabled", enabled }
 end
-function Methods:SetRotation(radians) self.__state.rotation = radians end
+-- A texture turns its texture coordinates counterclockwise around the point
+-- ({ x, y } fractions of what it shows, its centre when nil).
+function Methods:SetRotation(radians, normalizedRotationPoint)
+	self.__state.rotation, self.__state.rotationPoint = radians, normalizedRotationPoint
+end
+function Methods:GetRotation() return self.__state.rotation or 0, self.__state.rotationPoint end
 function Methods:GetFrameRef(label) return self.__state.frameRefs and self.__state.frameRefs[label] end
 
 function Methods:SetScript(name, fn)
@@ -405,7 +410,24 @@ function Methods:SetAllPoints(relativeTo)
 	CheckLayoutAspect(self, relativeTo, "SetAllPoints")
 	self.__state.points = { { "ALL", relativeTo } }
 end
-function Methods:ClearAllPoints() self.__state.points = {} end
+-- A line's ends anchor like points: relativePoint on relativeTo (its parent
+-- when nil), moved by the offset. ClearAllPoints drops them.
+for _, name in ipairs({ "Start", "End" }) do
+	local key = name:lower() .. "Point"
+	Methods["Set" .. name .. "Point"] = function(self, relativePoint, relativeTo, x, y)
+		relativeTo = Relative(relativeTo)
+		CheckLayoutAspect(self, relativeTo, "Set" .. name .. "Point")
+		self.__state[key] = { relativePoint, relativeTo, x or 0, y or 0 }
+	end
+	Methods["Get" .. name .. "Point"] = function(self)
+		local anchor = self.__state[key]
+		if anchor then return anchor[1], anchor[2] or self.__state.parent, anchor[3], anchor[4] end
+	end
+end
+-- Like the client, a line is 1 unit thick until SetThickness.
+function Methods:SetThickness(thickness) self.__state.thickness = thickness end
+function Methods:GetThickness() return self.__state.thickness or 1 end
+function Methods:ClearAllPoints() self.__state.points, self.__state.startPoint, self.__state.endPoint = {}, nil, nil end
 function Methods:GetNumPoints() return #self.__state.points end
 function Methods:GetPoint(index)
 	local p = self.__state.points[index or 1]

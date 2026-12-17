@@ -41,6 +41,14 @@ return function(options)
 		return plain
 	end
 
+	-- A vector table ({ x, y } or CreateVector2D's) as { x, y }, or nil.
+	local function Point(vector)
+		if type(vector) ~= "table" then return nil end
+		local x, y = Plain(vector.x or vector[1]), Plain(vector.y or vector[2])
+		if type(x) ~= "number" or type(y) ~= "number" then return nil end
+		return { x = x, y = y }
+	end
+
 	local order = setmetatable({}, { __mode = "k" })
 	local function Order(region)
 		if not order[region] then
@@ -193,8 +201,26 @@ return function(options)
 			blend = state.blendMode,
 			slice = state.sliceMargins,
 			texCoords = TexCoords(state.texCoords),
+			rotation = Plain(state.rotation),
+			rotationPoint = Point(state.rotationPoint),
 			wrapH = state.wrapH,
 			wrapV = state.wrapV,
+		}
+	end
+
+	local function LineEnd(anchor)
+		if not anchor then return nil end
+		return { point = anchor[1], relativeTo = anchor[2], x = Plain(anchor[3]) or 0, y = Plain(anchor[4]) or 0 }
+	end
+
+	function adapter.Line(region)
+		if adapter.Type(region) ~= "Line" then return nil end
+		local state = State(region)
+		local thickness = Plain(state.thickness)
+		return {
+			startPoint = LineEnd(state.startPoint),
+			endPoint = LineEnd(state.endPoint),
+			thickness = thickness == nil and 1 or thickness,
 		}
 	end
 
