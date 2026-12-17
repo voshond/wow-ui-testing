@@ -702,8 +702,10 @@ function Methods:GetTextureSliceMargins()
 end
 function Methods:SetTextureSliceMode(mode) self.__state.sliceMode = mode end
 function Methods:GetTextureSliceMode() return self.__state.sliceMode end
+-- Like SetVertexColor, it sets the vertex colours: each replaces the other.
 function Methods:SetGradient(orientation, minColor, maxColor)
 	self.__state.gradient = { orientation, { minColor:GetRGBA() }, { maxColor:GetRGBA() } }
+	self.__state.vertexColor = nil
 end
 function Methods:SetDesaturated(desaturated)
 	Record(self, "SetDesaturated", desaturated)
@@ -732,7 +734,10 @@ function Methods:RemoveMaskTexture(mask)
 end
 function Methods:GetNumMaskTextures() return #(self.__state.masks or {}) end
 function Methods:GetMaskTexture(index) return (self.__state.masks or {})[index] end
-function Methods:SetVertexColor(r, g, b, a) self.__state.vertexColor = { r, g, b, a } end
+function Methods:SetVertexColor(r, g, b, a)
+	self.__state.vertexColor = { r, g, b, a }
+	self.__state.gradient = nil
+end
 function Methods:SetColorTexture(r, g, b, a) self.__state.colorTexture = { r, g, b, a } end
 -- Like the client, the texture then reports the atlas's file and drops
 -- earlier texture coordinates: the atlas brings its own sub-rectangle.
