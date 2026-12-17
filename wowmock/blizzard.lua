@@ -1,14 +1,20 @@
 --[[
 Blizzard's own addons from the pinned Gethe/wow-ui-source checkout, loaded on
-the mock through wowmock.loader. `bash scripts/update-client-source.sh --sync`
-checks it out into .client-source/<flavor>/; nothing from it is committed.
+the mock through wowmock.loader. Nothing from the checkout is committed: it
+lives in the library's .client-source/<flavor>/, and Blizzard.Sync() checks out
+the commit clientdata/<flavor>.json pins when it is missing or another one
+(bash scripts/update-client-source.sh --sync). WUT_CLIENT_SOURCE names another
+checkout of that commit instead.
+
+Mock.Install loads Blizzard.DEFAULT (Blizzard_SharedXMLBase, Blizzard_SharedXML
+and their dependencies) on every install.
 
 Blizzard TOCs use directives addon TOCs don't: [Family] and [Game] path
 placeholders, and per-file [AllowLoadGameType ...], [ExcludeLoadGameType ...]
 and [AllowLoadEnvironment ...] tags. Forever is the camelot game of the
 mainline family, loaded in the game (Global) environment.
 
-  Blizzard.Load("Blizzard_SharedXMLBase")   dependencies first, errors on a failure
+  Blizzard.Load("Blizzard_SharedXMLGame")   dependencies first, errors on a failure
   Blizzard.Load(name, { survey = true })    keeps going and returns every failure
   Blizzard.Load(name, { files = { ... } })  only these files of its TOC, in TOC
                                             order, without dependencies
@@ -16,12 +22,22 @@ mainline family, loaded in the game (Global) environment.
 local Mock = require("wowmock")
 local Loader = require("wowmock.loader")
 
+local function Root()
+	local source = debug.getinfo(1, "S").source
+	return source:match("^@(.*)/wowmock/[^/]+$") or "."
+end
+
+local ROOT = Root()
+local SOURCE = os.getenv("WUT_CLIENT_SOURCE") or ROOT .. "/.client-source/forever"
+
 local Blizzard = {
-	dir = ".client-source/forever/Interface/AddOns",
+	source = SOURCE,
+	dir = SOURCE .. "/Interface/AddOns",
 	family = "Mainline",
 	game = "Camelot",
 	gameTypes = { mainline = true, camelot = true },
 	environment = "Global",
+	DEFAULT = { "Blizzard_SharedXMLBase", "Blizzard_SharedXML" },
 }
 
 local function Exists(path)
@@ -107,6 +123,54 @@ local function LoadOne(path, name, ns, report)
 	if not ok then report[#report + 1] = { addon = name, file = path, error = tostring(err) } end
 end
 
+local function ReadAll(path)
+	local handle = io.open(path)
+	if not handle then return nil end
+	local text = handle:read("*a")
+	handle:close()
+	return text
+end
+
+-- The wow-ui-source commit clientdata/forever.json pins.
+function Blizzard.PinnedCommit()
+	local pin = assert(ReadAll(ROOT .. "/clientdata/forever.json"), "clientdata/forever.json is missing")
+	return assert(pin:match('"wowUiSource"%s*:%s*{.-"commit"%s*:%s*"(%x+)"'), "clientdata/forever.json pins no commit")
+end
+
+local function CheckedOut()
+	return (ReadAll(Blizzard.source .. "/.git/HEAD") or ""):match("^(%x+)")
+end
+
+-- os.execute's success in Lua 5.1 (0) and later (true).
+local function Run(command)
+	local result = os.execute(command)
+	return result == 0 or result == true
+end
+
+local synced = false
+
+-- Checks out the pinned commit into the library's .client-source once per
+-- process; parallel spec processes wait for the first one. A checkout from
+-- WUT_CLIENT_SOURCE is used as it is.
+function Blizzard.Sync()
+	if synced then return end
+	if Blizzard.source ~= ROOT .. "/.client-source/forever" or CheckedOut() == Blizzard.PinnedCommit() then
+		assert(Exists(Blizzard.dir), Blizzard.dir .. " is missing: run bash scripts/update-client-source.sh --sync")
+		synced = true
+		return
+	end
+	local lock = ROOT .. "/.client-source.lock"
+	for _ = 1, 3000 do
+		if Run('mkdir "' .. lock .. '" 2>/dev/null') then break end
+		os.execute("sleep 0.2")
+	end
+	local ok = CheckedOut() == Blizzard.PinnedCommit()
+		or Run('bash "' .. ROOT .. '/scripts/update-client-source.sh" --sync >&2')
+	os.execute('rmdir "' .. lock .. '"')
+	assert(ok, "cannot check out the pinned wow-ui-source: run bash scripts/update-client-source.sh --sync")
+	synced = true
+end
+
 local function noop() end
 
 local function Mixin(object, ...)
@@ -132,20 +196,16 @@ local ENGINE = {
 	IsControlKeyDown = function() return false end,
 	IsAltKeyDown = function() return false end,
 	IsMetaKeyDown = function() return false end,
+	-- Blizzard_ScriptErrors hands the client its error frame. The mock keeps
+	-- raising errors (geterrorhandler stays error), so specs see them.
+	seterrorhandler = function(handler) Mock.errorHandler = handler end,
 }
 
--- Adds the engine functions and every client enum from the API snapshot
--- (Mock.Install keeps only the enums its own code needs). Call it after
--- Mock.Install and before Blizzard.Load.
+-- Adds the engine functions Blizzard's Lua calls while it loads. Mock.Install
+-- calls it before it loads Blizzard.DEFAULT.
 function Blizzard.Install()
 	for name, fn in pairs(ENGINE) do
 		if rawget(_G, name) == nil then _G[name] = fn end
-	end
-	for name, values in pairs(Mock.API.Snapshot().enums) do
-		if not Enum[name] then
-			Enum[name] = {}
-			for field, value in pairs(values) do Enum[name][field] = value end
-		end
 	end
 end
 
@@ -154,7 +214,7 @@ end
 -- ({ addon, file, error }) and each dependency missing from the checkout.
 function Blizzard.Load(name, options)
 	options = options or {}
-	assert(Exists(Blizzard.dir), Blizzard.dir .. " is missing: run bash scripts/update-client-source.sh --sync")
+	Blizzard.Sync()
 	local report = options.survey and (options.report or { missing = {} }) or nil
 	local folder = Blizzard.Folder(name)
 	if not folder then

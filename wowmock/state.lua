@@ -658,6 +658,11 @@ local function InstallReaders()
 		local record = Find(unit)
 		if record then return HideAll(record.race, record.race, RACES[record.race]) end
 	end
+	-- 2 (male) unless the record says otherwise.
+	_G.UnitSex = function(unit)
+		local record = Find(unit)
+		if record then return Hide(record.sex or 2) end
+	end
 	_G.UnitCreatureType = function(unit)
 		local record = Find(unit)
 		if record and record.creatureType then return Hide(record.creatureType) end

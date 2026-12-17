@@ -44,7 +44,8 @@ describe("wowmock XML", function()
 		assert.equals("Frame", frame:GetObjectType())
 		assert.equals(UIParent, frame:GetParent())
 		assert.same({ 200, 50 }, { frame:GetSize() })
-		assert.same({ "TOPLEFT", nil, "TOPLEFT", 10, -20 }, { frame:GetPoint(1) })
+		-- An anchor without a relative region is on the parent.
+		assert.same({ "TOPLEFT", UIParent, "TOPLEFT", 10, -20 }, { frame:GetPoint(1) })
 		assert.equals("panel", frame.kind)
 		assert.equals(3, frame.limit)
 

@@ -111,14 +111,29 @@ describe("Client API contract", function()
 		assert.is_nil(lua.called.ability, "comment words are not client API")
 	end)
 
-	it("uses the client's enum values", function()
-		local enums = API.Snapshot().enums
+	it("uses the client's enum values and enum metas", function()
+		local snapshot = API.Snapshot()
+		-- Enums only the glue screens' docs have.
+		local undocumented = { GameMode = true, StoreError = true }
 		for enum, fields in pairs(Enum) do
-			assert.is_not_nil(enums[enum], "Enum." .. enum .. " is not a client enum")
-			for field, value in pairs(fields) do
-				assert.equals(enums[enum][field], value, "Enum." .. enum .. "." .. field)
+			local base = enum:match("^(.+)Meta$")
+			local expected = snapshot.enums[enum] or (base and snapshot.enumMeta[base])
+			if not undocumented[enum] then
+				assert.is_not_nil(expected, "Enum." .. enum .. " is not a client enum")
+				for field, value in pairs(fields) do
+					assert.equals(expected[field], value, "Enum." .. enum .. "." .. field)
+				end
 			end
 		end
+		assert.same({ MinValue = 0, MaxValue = 2, NumValues = 3 }, Enum.LFGRoleMeta)
+	end)
+
+	it("installs the documented Constants tables", function()
+		assert.equals(Enum.LFGRoleMeta.NumValues, Constants.LFG_ROLEConstants.LFG_ROLE_ANY)
+		assert.equals(120, Constants.MacroConsts.MAX_ACCOUNT_MACROS)
+		-- Enum-typed values the docs write by member name.
+		assert.equals(Enum.CharCustomizationType.CustomOptionTattoo,
+			Constants.CharCustomizationConstants.CHAR_CUSTOMIZE_CUSTOM_DISPLAY_OPTION_FIRST)
 	end)
 
 	-- Specs replace these per test; the restricted defaults stay plain.

@@ -446,10 +446,11 @@ function Methods:SetThickness(thickness) self.__state.thickness = thickness end
 function Methods:GetThickness() return self.__state.thickness or 1 end
 function Methods:ClearAllPoints() self.__state.points, self.__state.startPoint, self.__state.endPoint = {}, nil, nil end
 function Methods:GetNumPoints() return #self.__state.points end
+-- Like the client, an anchor without a relative region is on the parent.
 function Methods:GetPoint(index)
 	local p = self.__state.points[index or 1]
 	if p then
-		return p[1], p[2], p[3], p[4], p[5]
+		return p[1], p[2] or self.__state.parent, p[3], p[4], p[5]
 	end
 end
 -- Test helper: the anchor entry for a given point name.
@@ -1749,6 +1750,40 @@ local function HexColor(hex)
 	return NewColor(Channel(1), Channel(3), Channel(5))
 end
 
+-- Enums the client has outside its API documentation (retail's values).
+local UNDOCUMENTED_ENUMS = {
+	GameMode = { Standard = 0, Plunderstorm = 1, WoWHack = 2 },
+	StoreError = { InvalidPaymentMethod = 0, PaymentFailed = 1, WrongCurrency = 2, BattlepayDisabled = 3,
+		InsufficientBalance = 4, Other = 5, AlreadyOwned = 6, ParentalControlsNoPurchase = 7, PurchaseDenied = 8,
+		ConsumableTokenOwned = 9, TooManyTokens = 10, ItemUnavailable = 11, ClientRestricted = 12 },
+}
+
+-- Constants tables only the glue screens' docs have. The store front IDs are
+-- stand-ins, not the client's: GameRulesUtil only needs them distinct.
+local UNDOCUMENTED_CONSTANTS = {
+	AccountStoreConsts = { PlunderstormStoreFrontID = 1, WowhackStoreFrontID = 2 },
+}
+
+local function Copy(values)
+	local copy = {}
+	for key, value in pairs(values) do copy[key] = value end
+	return copy
+end
+
+-- Every client enum and its Enum.<Name>Meta (MinValue, MaxValue, NumValues),
+-- and the Constants tables, from the API snapshot.
+local function InstallEnums()
+	local snapshot = API.Snapshot()
+	_G.Enum, _G.Constants = {}, {}
+	for name, values in pairs(snapshot.enums) do
+		Enum[name] = Copy(values)
+		if snapshot.enumMeta and snapshot.enumMeta[name] then Enum[name .. "Meta"] = Copy(snapshot.enumMeta[name]) end
+	end
+	for name, values in pairs(UNDOCUMENTED_ENUMS) do Enum[name] = Enum[name] or Copy(values) end
+	for name, values in pairs(snapshot.constants or {}) do Constants[name] = Copy(values) end
+	for name, values in pairs(UNDOCUMENTED_CONSTANTS) do Constants[name] = Constants[name] or Copy(values) end
+end
+
 -- Client globals nearly every addon (and Titan Panel) reads: the logged-in
 -- player, money and zone, screen size, chat, popups, the classic dropdown
 -- menu and the menu manager. Mock.player* fields drive the player answers.
@@ -1845,12 +1880,34 @@ function Mock.Install()
 	Mock.ranges = {}
 	Mock.spellRanges = {}
 	Mock.registeredEvents = {}
-	-- C_Timer.After callbacks wait until a spec runs them (Mock.RunTimers).
+	-- C_Timer callbacks wait until a spec runs them (Mock.RunTimers) or the
+	-- clock reaches them (Mock.Advance). A ticker schedules its next tick when
+	-- one runs.
 	Mock.timers = {}
-	_G.C_Timer = { After = function(seconds, callback)
-		assert(type(seconds) == "number" and type(callback) == "function", "C_Timer.After(seconds, callback)")
+	local function Schedule(seconds, callback)
 		Mock.timers[#Mock.timers + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
-	end }
+	end
+	local function NewTicker(seconds, callback, iterations)
+		local handle, ticks = { cancelled = false }, 0
+		function handle:Cancel() self.cancelled = true end
+		function handle:IsCancelled() return self.cancelled end
+		local function Tick()
+			if handle.cancelled then return end
+			ticks = ticks + 1
+			if not iterations or ticks < iterations then Schedule(seconds, Tick) else handle.cancelled = true end
+			callback(handle)
+		end
+		Schedule(seconds, Tick)
+		return handle
+	end
+	_G.C_Timer = {
+		After = function(seconds, callback)
+			assert(type(seconds) == "number" and type(callback) == "function", "C_Timer.After(seconds, callback)")
+			Schedule(seconds, callback)
+		end,
+		NewTicker = NewTicker,
+		NewTimer = function(seconds, callback) return NewTicker(seconds, callback, 1) end,
+	}
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
 	Mock.aurasSecret = false
 	-- A spec's own role for every unit; the default reads the state.
@@ -1861,6 +1918,7 @@ function Mock.Install()
 	-- function(frame) building the template's content into `frame`.
 	Mock.templates = {}
 	Mock.xmlTemplates = {}
+	Mock.animationTemplates = {}
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
@@ -2030,7 +2088,6 @@ function Mock.Install()
 	-- Mock.macros: { account = { { name, icon, body }, ... }, character = { ... } }.
 	-- Character macros start after MAX_ACCOUNT_MACROS, as in the client.
 	Mock.macros, Mock.macroFrameOpened = { account = {}, character = {} }, 0
-	_G.Constants = { MacroConsts = { MAX_ACCOUNT_MACROS = 120, MAX_CHARACTER_MACROS = 30 } }
 	_G.GetNumMacros = function() return #Mock.macros.account, #Mock.macros.character end
 	_G.GetMacroInfo = function(index)
 		local macro = index > 120 and Mock.macros.character[index - 120] or Mock.macros.account[index]
@@ -2123,8 +2180,13 @@ function Mock.Install()
 	_G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 	_G.strlenutf8 = function(s) return #s end
 	_G.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
-	-- The client's table library has it too.
+	-- The client's table library has it too, and counts any table's keys.
 	table.wipe = _G.wipe
+	table.count = function(t)
+		local count = 0
+		for _ in pairs(t) do count = count + 1 end
+		return count
+	end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
 	_G.strsplit = StrSplit
 	_G.strjoin = function(delimiter, ...) return table.concat({ ... }, delimiter) end
@@ -2137,12 +2199,17 @@ function Mock.Install()
 	end
 	_G.securecallfunction = function(fn, ...) return fn(...) end
 	_G.issecure = function() return untainted > 0 end
-	-- Sounds played, in order: { soundKitID, channel }.
+	-- Sounds played, in order: { soundKitID, channel }. Blizzard_SharedXML's
+	-- Sound.lua makes PlaySound the same function.
 	Mock.sounds = {}
-	_G.PlaySound = function(soundKitID, channel)
-		Mock.sounds[#Mock.sounds + 1] = { soundKitID, channel }
-		return true, #Mock.sounds
-	end
+	_G.C_Sound = {
+		PlaySound = function(soundKitID, channel)
+			Mock.sounds[#Mock.sounds + 1] = { soundKitID, channel }
+			return true, #Mock.sounds
+		end,
+		IsPlaying = function() return false end,
+	}
+	_G.PlaySound = C_Sound.PlaySound
 	Mock.cursor = { x = 0, y = 0 }
 	_G.GetCursorPosition = function() return Mock.cursor.x, Mock.cursor.y end
 	_G.geterrorhandler = function() return error end
@@ -2255,19 +2322,7 @@ function Mock.Install()
 	-- Blizzard_AuraContainerShared.lua publishes these global enum tables.
 	_G.AuraContainerSortMethod = { Default = 0, UnitFrameDebuff = 2, ExpirationOnly = 5 }
 	_G.AuraContainerSortDirection = { Normal = 0 }
-	-- The client's values, from the API snapshot.
-	_G.Enum = {}
-	for _, name in ipairs({ "LFGRole", "CustomAuraButtonDispelTypeTextureStyle", "StatusBarInterpolation",
-		"UnitDamageAbsorbClampMode", "UnitMaximumHealthMode", "UnitIncomingHealClampMode", "StatusBarTimerDirection",
-		"StatusBarFillStyle",
-		"SecondsFormatterAbbreviation", "SecondsFormatterInterval", "SecondsFormatterRounding",
-		"SecondsFormatterIntervalWhitespace", "AddOnProfilerMetric", "PowerType", "CompressionMethod",
-		"CompressionLevel", "LuaCurveType", "PlayerSwingType", "RelativeContentDifficulty", "UITextureSliceMode",
-		"DamageMeterSessionType", "DamageMeterType" }) do
-		local values = assert(API.Snapshot().enums[name], "Enum." .. name .. " is not a client enum")
-		_G.Enum[name] = {}
-		for field, value in pairs(values) do _G.Enum[name][field] = value end
-	end
+	InstallEnums()
 	Mock.loadedAddons, Mock.addonMemory, Mock.profilerMetrics = {}, {}, {}
 	Mock.profilerEnabled, Mock.memoryUpdates = false, 0
 	_G.UpdateAddOnMemoryUsage = function() Mock.memoryUpdates = Mock.memoryUpdates + 1 end
@@ -2427,7 +2482,51 @@ function Mock.Install()
 		until grouped == 0
 		return text
 	end
-	_G.C_CVar = { SetCVar = function() return true end }
+	-- CVars as strings, like the client. Mock.cvars[name] sets one; a CVar
+	-- nobody set reads nil, its default "".
+	Mock.cvars = {}
+	local function CVarText(value)
+		if type(value) == "boolean" then return value and "1" or "0" end
+		return value ~= nil and tostring(value) or nil
+	end
+	_G.C_CVar = {
+		GetCVar = function(name) return Mock.cvars[name] end,
+		GetCVarBool = function(name)
+			local value = Mock.cvars[name]
+			if value ~= nil then return value ~= "0" and value ~= "" end
+		end,
+		GetCVarDefault = function() return "" end,
+		SetCVar = function(name, value)
+			Mock.cvars[name] = CVarText(value)
+			return true
+		end,
+		RegisterCVar = function(name, value)
+			if Mock.cvars[name] == nil then Mock.cvars[name] = CVarText(value) or "" end
+		end,
+		AreCVarsLoaded = function() return true end,
+	}
+	-- Forever's standard game mode: no game rule is active.
+	_G.C_GameRules = {
+		IsGameRuleActive = function() return false end,
+		GetGameRuleAsFloat = function() return 0 end,
+		GetActiveGameMode = function() return Enum.GameMode.Standard end,
+		IsStandard = function() return true end,
+		IsPlunderstorm = function() return false end,
+		IsWoWHack = function() return false end,
+		IsHardcoreActive = function() return false end,
+	}
+	_G.C_Glue = { IsOnGlueScreen = function() return false end }
+	-- Item quality colours without overrides (the client's defaults).
+	local QUALITY_COLORS = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }
+	local function QualityColor(quality) return HexColor(QUALITY_COLORS[quality] or "ffffff") end
+	_G.C_ColorOverrides = {
+		GetColorForQuality = QualityColor,
+		GetDefaultColorForQuality = QualityColor,
+		GetColorOverrideInfo = function() return nil end,
+	}
+	_G.C_InputInterfaceStyle = { GetCurrentStyle = function() return Enum.InputDeviceInterfaceType.Mkb end }
+	-- The client's effects come from its database; the mock has none.
+	_G.C_ScriptedAnimations = { GetAllScriptedAnimationEffects = function() return {} end }
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
