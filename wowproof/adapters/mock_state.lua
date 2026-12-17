@@ -172,7 +172,8 @@ return function(options)
 	end
 
 	-- Translation and scale animations as a draw transform for the layout
-	-- (Layout:Rect), or nil. Rotation is only reported: nothing draws it yet.
+	-- (Layout:Rect), or nil. Rotation turns the region's own quad when it draws
+	-- (Layout:Rotation); its rect stays unturned.
 	function adapter.Transform(region)
 		local animation = animationState(region)
 		if not animation then return nil end

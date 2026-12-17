@@ -17,7 +17,7 @@ describe("wowproof on wowmock", function()
 		assert.same({ min = 0, max = 100, value = 25, reverse = false, rotatesTexture = false, color = { 0, 1, 0, 1 },
 			file = "Interface\\Buttons\\WHITE8X8" }, adapter.Bar(bar))
 		local dir = io.popen("mktemp -d"):read("*l")
-		local proof = Proof.New({ adapter = adapter, outDir = dir, png = false, title = "wowmock" })
+		local proof = Proof.New({ adapter = adapter, outDir = dir, png = false, backend = "svg", title = "wowmock" })
 		local entry = proof:Snapshot(bar, "sample bar")
 		local svg = Raster.Read(entry.svg)
 		os.execute("rm -rf " .. Raster.Quote(dir))

@@ -205,7 +205,7 @@ describe("wowmock animations", function()
 		assert.same({ left = 10, top = 20, width = 150, height = 75 }, Rect(frame))
 	end)
 
-	it("reports rotation without drawing it", function()
+	it("reports rotation and leaves the rect unturned", function()
 		local frame = Box()
 		local group = frame:CreateAnimationGroup()
 		local spin = group:CreateAnimation("Rotation")
@@ -215,6 +215,39 @@ describe("wowmock animations", function()
 		Mock.Advance(0.5)
 		Near(math.pi / 4, Adapter().Transform(frame).rotation)
 		assert.same({ left = 10, top = 20, width = 100, height = 50 }, Rect(frame))
+	end)
+
+	it("draws a texture turned by its Rotation animation's current angle", function()
+		local Paint = require("wowproof.paint")
+		local Quads = require("wowproof.quads")
+		local Rasterize = require("wowproof.rasterize")
+		local frame = CreateFrame("Frame", nil, UIParent)
+		frame:SetSize(40, 40)
+		frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		local icon = frame:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(20, 20)
+		icon:SetPoint("CENTER")
+		icon:SetColorTexture(1, 1, 1, 1)
+		local group = icon:CreateAnimationGroup()
+		local spin = group:CreateAnimation("Rotation")
+		spin:SetDegrees(90)
+		spin:SetDuration(1)
+		group:Play()
+		Mock.Advance(0.5)
+		local adapter = Adapter()
+		local scene = Paint.Render({
+			adapter = adapter, root = frame, layout = Layout.New(adapter, { width = 400, height = 300 }),
+			pad = 0, context = Quads.Context, background = "#000000",
+		})
+		-- Halfway through, at 45 degrees counterclockwise: the upper left corner is now the left one.
+		local half = 10 * math.sqrt(2)
+		local expected = { 20 - half, 20, 20, 20 + half, 20, 20 - half, 20 + half, 20 }
+		for index, value in ipairs(expected) do Near(value, scene.quads[1].pos[index]) end
+		local rgba, width = Rasterize.Render(scene, 1)
+		local function Lit(x, y) return rgba:byte((y * width + x) * 4 + 1) end
+		assert.equals(255, Lit(20, 8))
+		assert.equals(0, Lit(11, 11))
+		assert.equals(255, Lit(20, 20))
 	end)
 
 	it("shows one flipbook cell inside the texture's own coordinates", function()
