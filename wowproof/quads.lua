@@ -130,9 +130,31 @@ function Context:PopMasks()
 	self.maskStack[#self.maskStack] = nil
 end
 
-function Context:GroupColor()
+-- Image pieces multiply their texture by these colours.
+Context.tintsGradients = true
+
+-- The group's colour at each corner of target: its tint, or its gradient
+-- over the whole texture's rect, so nine-slice pieces share one gradient.
+function Context:GroupColors(target)
 	local group = self.groups[#self.groups] or {}
-	return Scaled(Multiply(WHITE, group.tint), group.alpha or 1)
+	local alpha, gradient = group.alpha or 1, group.gradient
+	if not gradient then
+		local color = Scaled(Multiply(WHITE, group.tint), alpha)
+		return { color, color, color, color }
+	end
+	local rect, from, to = gradient.rect, gradient.from, gradient.to
+	local function At(x, y)
+		-- Like SetGradient: horizontal runs left to right, vertical bottom to top.
+		local f = gradient.vertical and (rect.top + rect.height - y) / math.max(rect.height, 1e-9)
+			or (x - rect.left) / math.max(rect.width, 1e-9)
+		f = Clamp(f)
+		local color = {}
+		for index = 1, 4 do color[index] = (from[index] or 1) * (1 - f) + (to[index] or 1) * f end
+		return Scaled(color, alpha)
+	end
+	local left, top = target.left, target.top
+	local right, bottom = left + target.width, top + target.height
+	return { At(left, top), At(left, bottom), At(right, top), At(right, bottom) }
 end
 
 function Context:DrawImagePiece(image, target, source)
@@ -140,20 +162,17 @@ function Context:DrawImagePiece(image, target, source)
 	local width, height = image.width or 1, image.height or 1
 	local left, right = source.left / width, (source.left + source.width) / width
 	local top, bottom = source.top / height, (source.top + source.height) / height
-	local color = self:GroupColor()
 	self:Add({
 		pos = Corners(target),
 		uv = { left, top, left, bottom, right, top, right, bottom },
-		colors = { color, color, color, color },
+		colors = self:GroupColors(target),
 		image = image.id,
 	})
 end
 
 function Context:DrawImageAffine(image, rect, coords)
 	if rect.width <= 0 or rect.height <= 0 then return end
-	local uv = CornerUV(coords)
-	local color = self:GroupColor()
-	self:Add({ pos = Corners(rect), uv = uv, colors = { color, color, color, color }, image = image.id, wrap = true })
+	self:Add({ pos = Corners(rect), uv = CornerUV(coords), colors = self:GroupColors(rect), image = image.id, wrap = true })
 end
 
 function Context:DrawPlaceholder(rect, alpha)
@@ -294,8 +313,10 @@ function Quads.Dump(scene)
 		local colors = {}
 		for index, color in ipairs(quad.colors) do colors[index] = List(color) end
 		local image = type(quad.image) == "table" and "glyph" or quad.image or "-"
-		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s image=%s%s%s", List(quad.pos), List(quad.uv),
-			table.concat(colors, "/"), quad.blend or "BLEND", image:match("[^/]+$") or image,
+		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s%s image=%s%s%s", List(quad.pos), List(quad.uv),
+			table.concat(colors, "/"), quad.blend or "BLEND",
+			quad.desaturation and (" desaturation=" .. Paint.Number(quad.desaturation)) or "",
+			image:match("[^/]+$") or image,
 			quad.clip and (" clip=" .. List({ quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })) or "",
 			Masks(quad.masks))
 	end

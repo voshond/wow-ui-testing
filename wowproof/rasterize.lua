@@ -1,10 +1,15 @@
 -- Software rasteriser for wowproof.quads scenes (LuaJIT ffi). It blends in
--- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies. A
--- quad's masks multiply its alpha per pixel.
+-- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies,
+-- ALPHAKEY draws opaque where alpha passes its threshold and DISABLE draws
+-- opaque everywhere. A quad's masks multiply its alpha per pixel, and its
+-- desaturation greys its colour by luma before it blends.
 local ffi = require("ffi")
 local Raster = require("wowproof.raster")
 
 local floor, max, min = math.floor, math.max, math.min
+
+-- About 0.8 by WoWProgramming's SetBlendMode page; not measured in a client.
+local ALPHAKEY_THRESHOLD = 0.8
 
 local Rasterize = {}
 
@@ -205,13 +210,18 @@ local function Paint(canvas, quad, view, scale)
 				local gray = r * 0.299 + g * 0.587 + b * 0.114
 				r, g, b = r + (gray - r) * desaturation, g + (gray - g) * desaturation, b + (gray - b) * desaturation
 			end
-			a = a * coverage
 			if masks then
 				for _, mask in ipairs(masks) do
 					if a <= 0 then break end
 					a = a * MaskAlpha(mask, px, py)
 				end
 			end
+			if blend == "ALPHAKEY" then
+				a = a > ALPHAKEY_THRESHOLD and 1 or 0
+			elseif blend == "DISABLE" then
+				a = 1
+			end
+			a = a * coverage
 			if a > 0 then
 				local offset = (py * W + px) * 3
 				if blend == "ADD" then

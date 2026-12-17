@@ -124,8 +124,6 @@ cost.
 ## What the prototype does not do yet
 
 - Word wrap, `SetSpacing`, shadows and `MONOCHROME` text.
-- Masks (WAP-5), desaturation of textures and the other blend modes (WAP-9).
-  `MOD` and `ADD` work; models already desaturate.
 - Rotated quads: the rasteriser treats every quad as an axis-aligned
   rectangle, which is all paint emits today.
 - Tiling atlases still draw once, as in the SVG backend.
