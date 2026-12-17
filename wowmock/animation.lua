@@ -346,10 +346,22 @@ return function(Mock)
 
 	-- Regions -----------------------------------------------------------------
 
-	function Methods:CreateAnimationGroup(name)
+	-- Virtual <AnimationGroup> templates XML defined: function(group) by name.
+	Mock.animationTemplates = {}
+
+	-- Builds the templates of a comma-separated `template` list into `group`.
+	function Mock.ApplyAnimationTemplates(group, template)
+		for part in (template or ""):gmatch("[^,%s]+") do
+			local build = Mock.animationTemplates[part]
+			if build then build(group) end
+		end
+	end
+
+	function Methods:CreateAnimationGroup(name, template)
 		local group = NewObject("AnimationGroup", self, name)
 		local s = group.__state
 		s.animations, s.looping, s.elapsed, s.speed, s.loopState = {}, "NONE", 0, 1, "NONE"
+		Mock.ApplyAnimationTemplates(group, template)
 		return group
 	end
 
