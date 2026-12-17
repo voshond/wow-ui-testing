@@ -34,6 +34,16 @@ describe("wowproof paint", function()
 		assert.equals(scene.adapter, Scene.Validate(scene.adapter))
 	end)
 
+	it("draws a line as a polygon between its ends", function()
+		scene.adapter.Line = function(node) return node.line end
+		scene.Node("Line", frame, {
+			texture = { color = { 0, 1, 0, 1 } },
+			line = { startPoint = { point = "LEFT", x = 0, y = 0 }, endPoint = { point = "RIGHT", x = 0, y = 0 }, thickness = 4 },
+		})
+		local svg = Render()
+		assert.is_true(Has(svg, '<polygon points="10,18 110,18 110,22 10,22" fill="rgb(0,255,0)" fill-opacity="1"/>'), svg)
+	end)
+
 	it("crops to the region and draws colour textures", function()
 		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 0, 0, 0.5 } } })
 		local svg, info = Render()

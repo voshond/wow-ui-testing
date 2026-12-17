@@ -224,6 +224,170 @@ describe("wowproof quads", function()
 		end
 	end)
 
+	local function Near(expected, got)
+		assert.equals(#expected, #got)
+		for index, value in ipairs(expected) do
+			if math.abs(value - got[index]) > 1e-9 then assert.same(expected, got) end
+		end
+	end
+
+	local function Lit(rgba, width, height)
+		local total = 0
+		for y = 0, height - 1 do
+			for x = 0, width - 1 do total = total + Pixel(rgba, width, x, y) end
+		end
+		return total / 255
+	end
+
+	describe("rotation and texture coordinates", function()
+		it("turns the shown coordinates counterclockwise around their centre or a given point", function()
+			-- A quarter turn: the upper left corner shows the texture's upper right.
+			Near({ 1, 0, 0, 0, 1, 1, 0, 1 }, Paint.RotateCoords(nil, math.pi / 2))
+			Near({ 0, 1, 1, 1, 0, 0, 1, 0 }, Paint.RotateCoords(nil, -math.pi / 2))
+			-- Inside an atlas's sub-rectangle.
+			Near({ 0.5, 0, 0.25, 0, 0.5, 1, 0.25, 1 }, Paint.RotateCoords({ 0.25, 0.5, 0, 1 }, math.pi / 2))
+			-- Around the upper left corner, a half turn.
+			Near({ 0, 0, 0, -1, -1, 0, -1, -1 }, Paint.RotateCoords(nil, math.pi, { x = 0, y = 0 }))
+		end)
+
+		local tool = require("wowproof.raster").ImageTool()
+		if not tool then return end
+
+		local Raster = require("wowproof.raster")
+		local dir, png
+
+		before_each(function()
+			dir = io.popen("mktemp -d"):read("*l")
+			-- Red upper left, green upper right, blue lower left, white lower right.
+			png = Raster.RawToPng(string.char(255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255), 2, 2, dir .. "/quarters.png")
+		end)
+
+		after_each(function()
+			os.execute("rm -rf " .. Raster.Quote(dir))
+		end)
+
+		local function Quarters(texture)
+			frame.width, frame.height, frame.children = 16, 16, {}
+			texture.file = "Quarters.tga"
+			scene.Node("Texture", frame, { points = { { all = true } }, texture = texture })
+			local result = Render({ image = function() return png, 2, 2 end })
+			local rgba, width = Rasterize.Render(result, 1)
+			local function At(x, y) return { Pixel(rgba, width, x, y) } end
+			return { At(2, 2), At(13, 2), At(2, 13), At(13, 13) }, result.quads[1]
+		end
+
+		local RED, GREEN, BLUE, WHITE = { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 255, 255, 255 }
+
+		it("draws SetRotation turned counterclockwise", function()
+			assert.same({ GREEN, WHITE, RED, BLUE }, (Quarters({ rotation = math.pi / 2 })))
+			assert.same({ BLUE, RED, WHITE, GREEN }, (Quarters({ rotation = -math.pi / 2 })))
+			assert.same({ WHITE, BLUE, GREEN, RED }, (Quarters({ rotation = math.pi })))
+		end)
+
+		it("stretches a rotated texture's edge instead of repeating it, unless it repeats", function()
+			local _, quad = Quarters({ rotation = math.pi / 4 })
+			assert.is_false(quad.wrap)
+			_, quad = Quarters({ rotation = math.pi / 4, wrapH = "REPEAT", wrapV = "REPEAT" })
+			assert.is_true(quad.wrap)
+		end)
+
+		it("draws 8-value texture coordinates turned a quarter and mirrored", function()
+			-- Upper left shows the texture's lower left: a clockwise quarter turn.
+			assert.same({ BLUE, RED, WHITE, GREEN }, (Quarters({ texCoords = { 0, 1, 1, 1, 0, 0, 1, 0 } })))
+			-- Mirrored left to right, as 8 values and as 4.
+			assert.same({ GREEN, RED, WHITE, BLUE }, (Quarters({ texCoords = { 1, 0, 1, 1, 0, 0, 0, 1 } })))
+			assert.same({ GREEN, RED, WHITE, BLUE }, (Quarters({ texCoords = { 1, 0, 0, 1 } })))
+			-- Mirrored top to bottom.
+			assert.same({ BLUE, WHITE, RED, GREEN }, (Quarters({ texCoords = { 0, 1, 1, 0 } })))
+		end)
+	end)
+
+	describe("lines", function()
+		local line
+
+		before_each(function()
+			frame.width, frame.height = 20, 20
+			scene.adapter.Line = function(node) return node.line end
+			line = scene.Node("Line", frame, { texture = { color = { 1, 1, 1, 1 } } })
+		end)
+
+		local function Ends(x1, y1, x2, y2, thickness)
+			line.line = {
+				startPoint = { point = "TOPLEFT", x = x1, y = -y1 },
+				endPoint = { point = "TOPLEFT", x = x2, y = -y2 },
+				thickness = thickness,
+			}
+		end
+
+		it("draws a diagonal line as a quad its thickness across", function()
+			Ends(2, 2, 18, 18, 2)
+			local result = Render()
+			local half = math.sqrt(2) / 2
+			Near({ 2 + half, 2 - half, 2 - half, 2 + half, 18 + half, 18 - half, 18 - half, 18 + half }, result.quads[1].pos)
+			local rgba, width, height = Rasterize.Render(result, 1)
+			assert.equals(255, (Pixel(rgba, width, 10, 10)))
+			assert.equals(0, (Pixel(rgba, width, 15, 5)))
+			assert.equals(0, (Pixel(rgba, width, 5, 15)))
+			-- Anti-aliased: the lit area is the line's, its length times 2.
+			assert.is_true(math.abs(Lit(rgba, width, height) - 16 * math.sqrt(2) * 2) < 1.5)
+		end)
+
+		it("draws nothing for a line without both ends or thickness", function()
+			line.line = { startPoint = { point = "TOPLEFT", x = 0, y = 0 }, thickness = 1 }
+			assert.equals(0, #Render().quads)
+			Ends(0, 0, 20, 20, 0)
+			assert.equals(0, #Render().quads)
+		end)
+
+		it("clips a slanted line to its clip rect", function()
+			frame.clips = true
+			scene.adapter.ClipsChildren = function(node) return node.clips == true end
+			Ends(0, 0, 40, 40, 2)
+			local rgba, width = Rasterize.Render(Render(), 1)
+			assert.equals(20, width)
+			assert.equals(255, (Pixel(rgba, width, 19, 19)))
+		end)
+
+		it("applies the line's masks", function()
+			Ends(0, 10, 20, 10, 4)
+			line.masks = { scene.Node("MaskTexture", frame, {
+				width = 10, height = 20, points = { { point = "TOPLEFT", x = 0, y = 0 } },
+				texture = { file = "Interface\\Buttons\\WHITE8X8", wrapH = "CLAMPTOBLACKADDITIVE", wrapV = "CLAMPTOBLACKADDITIVE" },
+			}) }
+			Ends(0, 10, 20, 15, 4)
+			local rgba, width, height = Rasterize.Render(Render(), 1)
+			assert.equals(0, (Pixel(rgba, width, 15, 14)))
+			assert.is_true(Pixel(rgba, width, 5, 11) > 200)
+			assert.is_true(math.abs(Lit(rgba, width, height) - math.sqrt(20 * 20 + 5 * 5) * 4 / 2) < 2)
+		end)
+	end)
+
+	describe("wedges", function()
+		local function Wedge(from, to)
+			local context = setmetatable({}, Quads.Context)
+			context:FillWedge({ x = 8, y = 8 }, 8, from, to, { 1, 1, 1, 1 }, 1)
+			return Rasterize.Render(context:Finish({ left = 0, top = 0 }, 16, 16, "#000000"), 1)
+		end
+
+		it("fills a circle sector clockwise from 12 o'clock", function()
+			local rgba, width, height = Wedge(0, math.pi / 2)
+			assert.equals(255, (Pixel(rgba, width, 12, 4)))
+			assert.equals(0, (Pixel(rgba, width, 4, 4)))
+			assert.equals(0, (Pixel(rgba, width, 12, 12)))
+			assert.is_true(math.abs(Lit(rgba, width, height) - math.pi * 16) < 1.5)
+		end)
+
+		it("fills a whole circle without seams between its triangles", function()
+			local rgba, width, height = Wedge(0, 2 * math.pi)
+			for y = 2, 13 do
+				for x = 2, 13 do
+					if (x + 0.5 - 8) ^ 2 + (y + 0.5 - 8) ^ 2 < 36 then assert.equals(255, (Pixel(rgba, width, x, y))) end
+				end
+			end
+			assert.is_true(math.abs(Lit(rgba, width, height) - math.pi * 64) < 2)
+		end)
+	end)
+
 	local font = SystemFont()
 	if font then
 		it("measures text with the font's own advances and kerning", function()
