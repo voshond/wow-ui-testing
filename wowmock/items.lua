@@ -263,9 +263,11 @@ end
 
 --[[
 Completes the open trade: both sides accept (TRADE_ACCEPT_UPDATE), the
-player's stacks leave their bags, the window closes (TRADE_CLOSED), then
-BAG_UPDATE for each bag and BAG_UPDATE_DELAYED. The client's
-UI_INFO_MESSAGE is not fired. Returns the stacks traded away.
+player's stacks leave their bags, the client says so (UI_INFO_MESSAGE with
+LE_GAME_ERR_TRADE_COMPLETE and ERR_TRADE_COMPLETE), the window closes
+(TRADE_CLOSED), then BAG_UPDATE for each bag and BAG_UPDATE_DELAYED.
+Stand-ins: LE_GAME_ERR_TRADE_COMPLETE's value (wowmock/init.lua) and the
+place of UI_INFO_MESSAGE among the events. Returns the stacks traded away.
 ]]
 function State.CompleteTrade()
 	assert(trade, "CompleteTrade: no trade is open")
@@ -281,6 +283,7 @@ function State.CompleteTrade()
 			trade.slots[i] = nil
 		end
 	end
+	Fire("UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE)
 	EndTrade()
 	FireBags(changed)
 	return traded

@@ -358,7 +358,10 @@ State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown end
 | `StartCast(unit, { channel = true? })`, `StopCast(unit, result?)` | `UNIT_SPELLCAST_START`, `_STOP`, `_SUCCEEDED`, `_INTERRUPTED`, `_FAILED`, `_CHANNEL_START`, `_CHANNEL_STOP` |
 | `SetCombat(bool)` | `PLAYER_REGEN_DISABLED`, `PLAYER_REGEN_ENABLED`, `UNIT_FLAGS` |
 | `SetTarget`, `SetFocus`, `SetPet`, `SetBoss(i)`, `SetArena(i)`, `SetNpc`, `RemoveUnit` | `PLAYER_TARGET_CHANGED` and `UNIT_TARGET`, `PLAYER_FOCUS_CHANGED`, `UNIT_PET`, `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ARENA_OPPONENT_UPDATE` |
-| `SetGroup({ raid = bool?, members = { ... } })` | `GROUP_ROSTER_UPDATE` |
+| `SetGroup({ raid = bool?, leader = token?, members = { ... } })` | `GROUP_ROSTER_UPDATE`, `PARTY_LEADER_CHANGED` for a new leader |
+| `SetGroupLeader(unit)` | `PARTY_LEADER_CHANGED`, `GROUP_ROSTER_UPDATE` |
+| `RequestInvite(name, payload?)` | the `PARTY_INVITE` popup, then `PARTY_INVITE_REQUEST` |
+| `CancelInvite()` | the popup hides, `PARTY_INVITE_CANCEL` |
 
 - Setters take any unit token (`party3`, `raid17`, `boss2`, `partypet1`).
   `SetTarget("party2")` puts the same unit behind both tokens, so a change
@@ -372,6 +375,22 @@ State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown end
   says the restricted client does. Aura fields other than `auraInstanceID`
   are secret while `Mock.aurasSecret` is true.
 - `State.Get(unit)` returns the stored unit for checks in specs.
+- The group's leader is the player unless `leader` names a member's token.
+  `UnitIsGroupLeader` reads it, and `GetRaidRosterInfo` gives the leader
+  rank 2.
+- `C_PartyInfo.InviteUnit(name)` only records the name. `RequestInvite`
+  shows Blizzard's `PARTY_INVITE` popup with `INVITATION` before the event,
+  as the client's handler does, so an addon can hide it. `AcceptGroup` and
+  `DeclineGroup` (or the popup's buttons) answer it and fire nothing: join
+  the group with `SetGroup`. `State.GetInvites()` returns
+  `{ sent = { name, ... }, incoming = { name, answer } }` for checks.
+- A unit's `surname` field is Forever's second name part: `UnitName`
+  returns `name, surname` as Forever's client does (Blizzard's Camelot
+  NameUtil reads it so). A unit without one returns `name, realm`.
+- `MAX_PARTY_MEMBERS`, `NUM_BAG_SLOTS`, `NUM_REAGENTBAG_SLOTS`,
+  `NUM_TOTAL_EQUIPPED_BAG_SLOTS` and `BACKPACK_CONTAINER` have the client's
+  values. The bag counts come from `Enum.BagIndex`, because the API docs
+  leave them out.
 
 ### World and map state
 
@@ -440,7 +459,7 @@ State.CompleteTrade()                   -- the stack leaves the bag
 | `OpenTrade(name, unitFields?)` | `TRADE_SHOW` |
 | `AcceptTrade(accepted?)` | `TRADE_ACCEPT_UPDATE` (the partner's side) |
 | `CloseTrade()` | `ITEM_LOCK_CHANGED` per offered stack, `TRADE_CLOSED` |
-| `CompleteTrade()` | `TRADE_ACCEPT_UPDATE`, `TRADE_CLOSED`, `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
+| `CompleteTrade()` | `TRADE_ACCEPT_UPDATE`, `UI_INFO_MESSAGE`, `TRADE_CLOSED`, `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
 | `SetFriends({ FriendInfo, ... })` | `FRIENDLIST_UPDATE` |
 
 - `C_Container.GetContainerItemInfo` returns the client's `ContainerItemInfo`
@@ -463,7 +482,10 @@ State.CompleteTrade()                   -- the stack leaves the bag
   bags. A change to the offer resets both accept states.
 - `InitiateTrade(unit)` only records the request: answer it with
   `State.OpenTrade`. `CloseTrade` closes the window as `State.CloseTrade`
-  does. `CompleteTrade` does not fire the client's `UI_INFO_MESSAGE`.
+  does. `CompleteTrade` fires `UI_INFO_MESSAGE` with
+  `LE_GAME_ERR_TRADE_COMPLETE` and `ERR_TRADE_COMPLETE`. Stand-in: no client
+  data gives the engine's `LE_GAME_ERR_*` values, so the mock numbers the
+  messages it fires from 1 (`Mock.GAME_MESSAGES`, `GetGameMessageInfo`).
 - `SetFriends` fills missing `FriendInfo` fields with a connected level 60
   friend and puts online friends first. `C_FriendList.ShowFriends` fires
   `FRIENDLIST_UPDATE` on the next `Mock.RunTimers` or `Mock.Advance`.

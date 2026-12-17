@@ -23,6 +23,9 @@ drops the sample unit, so only the units a scenario sets exist.
 The same unit can stand behind several tokens (SetTarget("party2"), the
 player as raid1): a change fires its unit events once per token.
 
+The group setters also keep its leader and the invites (SetGroupLeader,
+RequestInvite, C_PartyInfo.InviteUnit).
+
 wowmock/world.lua adds the world and map setters (SetPosition, SetZone, ...),
 wowmock/items.lua bags, items, the trade window and friends (SetBags, OpenTrade, ...).
 ]]
@@ -36,6 +39,8 @@ local Mock -- the mock this state is installed into (State.Install)
 local units -- token -> unit record, or false for a token without a unit
 local fallback -- the sample unit unset tokens copy, or nil
 local restricted -- readers return secrets where the client may
+local leader -- the group leader's unit record, or nil outside a group
+local invites -- { sent = { name, ... }, incoming = { name, answer }? } (InviteUnit, RequestInvite)
 local nextGuid, nextAuraID, nextCastID
 
 -- Base unit tokens; any of them may be followed by "target" ("targettarget").
@@ -219,7 +224,7 @@ local VALUE_FIELDS = { health = true, healthMax = true, power = true, powerMax =
 
 -- The event each other field fires when it changes, in firing order.
 local FIELD_EVENTS = {
-	{ "UNIT_NAME_UPDATE", { "name", "realm", "class", "race", "guid", "isPlayer", "creatureType" } },
+	{ "UNIT_NAME_UPDATE", { "name", "surname", "realm", "class", "race", "guid", "isPlayer", "creatureType" } },
 	{ "UNIT_LEVEL", { "level" } },
 	{ "UNIT_CONNECTION", { "connected" } },
 	{ "UNIT_FLAGS", { "dead", "ghost", "inCombat" } },
@@ -234,8 +239,8 @@ for _, entry in ipairs(FIELD_EVENTS) do
 end
 
 --[[
-Sets any unit fields and fires their events. Fields: name, realm, class
-(a class file such as "PRIEST"), race ("NightElf"), level, guid, isPlayer,
+Sets any unit fields and fires their events. Fields: name, surname, realm,
+class (a class file such as "PRIEST"), race ("NightElf"), level, guid, isPlayer,
 connected, dead, ghost, inCombat, reaction (1 hated to 8 exalted), canAttack,
 classification ("elite"), creatureType, role ("TANK", "HEALER", "DAMAGER",
 "NONE"), and the health, power and absorb fields of the setters above.
@@ -485,12 +490,21 @@ function State.RemoveUnit(unit)
 	FireIdentity(unit:lower())
 end
 
+-- The index of the unit behind `record` in the party or raid tokens, or nil.
+local function InGroup(record, prefix, count)
+	for index = 1, count do
+		if units[prefix .. index] == record then return index end
+	end
+end
+
 --[[
-Sets the group: { raid = true?, members = { fields, ... } } with SetUnit
-fields for each member besides the player; nil leaves the group. A party
-fills party1 to party4; a raid makes the player raid1 and fills raid2 on,
-and a member's `subgroup` places it. Members' `pet` fields make their pets.
-Fires GROUP_ROSTER_UPDATE.
+Sets the group: { raid = true?, leader = token?, members = { fields, ... } }
+with SetUnit fields for each member besides the player; nil leaves the
+group. A party fills party1 to party4; a raid makes the player raid1 and
+fills raid2 on, and a member's `subgroup` places it. Members' `pet` fields
+make their pets. `leader` is the leader's token ("party2", "raid5"), the
+player by default. Fires GROUP_ROSTER_UPDATE, then PARTY_LEADER_CHANGED when
+another unit leads.
 ]]
 function State.SetGroup(group)
 	local members = group and group.members or {}
@@ -515,7 +529,104 @@ function State.SetGroup(group)
 	Mock.inRaid = raid and #members > 0
 	Mock.inParty = not raid and #members > 0
 	Mock.groupSize = #members > 0 and #members + 1 or 0
+	local old = leader
+	leader = nil
+	if #members > 0 then
+		local token = group.leader and CheckToken(group.leader) or "player"
+		leader = Find(token)
+		assert(token == "player" or token:find("^" .. prefix .. "%d+$") and leader, "SetGroup: the leader "
+			.. token .. " is not in the group")
+	end
 	Fire("GROUP_ROSTER_UPDATE")
+	if leader ~= old then Fire("PARTY_LEADER_CHANGED") end
+end
+
+--[[
+Makes the unit behind `unit` ("player", "party2", "raid5") lead the group:
+PARTY_LEADER_CHANGED, then GROUP_ROSTER_UPDATE for the new ranks. Stand-in:
+the order of the two events is not verified against the client.
+]]
+function State.SetGroupLeader(unit)
+	assert(Mock.groupSize > 0, "SetGroupLeader: the player is not in a group")
+	local record = Find(CheckToken(unit))
+	local prefix = Mock.inRaid and "raid" or "party"
+	assert(record and (record == units.player or InGroup(record, prefix, Mock.inRaid and 40 or 4)),
+		"SetGroupLeader: " .. unit .. " is not in the group")
+	if record == leader then return end
+	leader = record
+	Fire("PARTY_LEADER_CHANGED")
+	Fire("GROUP_ROSTER_UPDATE")
+end
+
+-- Group invites ------------------------------------------------------------------
+
+-- Blizzard_StaticPopup_Game's PARTY_INVITE dialog. The mock loads only that
+-- addon's dialog frames, not its definitions, so this copies the fields the
+-- invite flow needs; the decline lock and the sound are left out.
+local function PartyInviteDialog() return {
+	text = "%s",
+	button1 = ACCEPT,
+	button2 = DECLINE,
+	OnShow = function(dialog) dialog.inviteAccepted = nil end,
+	OnAccept = function(dialog)
+		AcceptGroup()
+		dialog.inviteAccepted = 1
+	end,
+	OnCancel = function() DeclineGroup() end,
+	OnHide = function(dialog)
+		if not dialog.inviteAccepted then
+			DeclineGroup()
+			dialog:Hide()
+		end
+	end,
+	timeout = StaticPopupTimeoutSec,
+	whileDead = 1,
+} end
+
+local function AnswerInvite(answer)
+	local incoming = invites.incoming
+	if incoming and incoming.answer == nil then incoming.answer = answer end
+end
+
+--[[
+`name` invites the player to a group: the PARTY_INVITE popup shows
+INVITATION with the name, as Blizzard's handler does, then
+PARTY_INVITE_REQUEST fires with { name, isTank, isHealer, isDamage,
+isNativeRealm, isCrossShard, allowMultipleRoles, inviterGUID,
+questSessionActive }. `fields` set any of them; the flags default to false.
+The docs call the fifth value isNativeRealm, but Blizzard's handler reads it
+as "cross realm" and then shows INVITATION_XREALM. AcceptGroup and
+DeclineGroup answer the invite and fire nothing: join with State.SetGroup.
+]]
+function State.RequestInvite(name, fields)
+	assert(type(name) == "string", "RequestInvite(name, fields?)")
+	fields = fields or {}
+	local function Flag(key) return fields[key] == true end
+	invites.incoming = { name = name }
+	if not StaticPopupDialogs.PARTY_INVITE then StaticPopupDialogs.PARTY_INVITE = PartyInviteDialog() end
+	StaticPopup_Show("PARTY_INVITE", string.format(Flag("isNativeRealm") and INVITATION_XREALM or INVITATION, name))
+	local guid = fields.inviterGUID
+	if guid == nil then
+		nextGuid = nextGuid + 1
+		guid = string.format("Player-1-%08X", nextGuid)
+	end
+	Fire("PARTY_INVITE_REQUEST", name, Flag("isTank"), Flag("isHealer"), Flag("isDamage"), Flag("isNativeRealm"),
+		Flag("isCrossShard"), Flag("allowMultipleRoles"), guid, Flag("questSessionActive"))
+end
+
+-- The inviter takes the invite back, or it times out: the popup hides and
+-- PARTY_INVITE_CANCEL fires.
+function State.CancelInvite()
+	AnswerInvite("canceled")
+	StaticPopup_Hide("PARTY_INVITE")
+	Fire("PARTY_INVITE_CANCEL")
+end
+
+-- The invites for checks in specs: { sent = { name, ... } } with the names
+-- C_PartyInfo.InviteUnit asked, in order, and `incoming`, the last invite
+-- the player got: { name, answer = "accepted" | "declined" | "canceled" | nil }.
+function State.GetInvites()
+	return Copy(invites)
 end
 
 -- Presets ----------------------------------------------------------------------
@@ -583,6 +694,7 @@ function State.Clear()
 	units.player.auras, units.player.cast, units.player.channel, units.player.inCombat = {}, nil, nil, false
 	fallback = nil
 	Mock.inCombat, Mock.inRaid, Mock.inParty, Mock.groupSize, Mock.raidSubgroups = false, false, false, 0, {}
+	leader = nil
 	if units.player.level == nil then units.player.level = Mock.level end
 end
 
@@ -622,12 +734,6 @@ local function CastDuration(cast)
 	return duration
 end
 
-local function InGroup(record, prefix, count)
-	for index = 1, count do
-		if units[prefix .. index] == record then return index end
-	end
-end
-
 -- The client's unit functions, reading the state. Readers the snapshot marks
 -- secret under unit restrictions hide their values.
 local function InstallReaders()
@@ -643,9 +749,11 @@ local function InstallReaders()
 		local record = Find(unit)
 		return record and Hide(record.guid)
 	end
+	-- Forever's client returns a character's surname second (Camelot's
+	-- NameUtil); units without one return their realm, as other clients do.
 	_G.UnitName = function(unit)
 		local record = Find(unit)
-		if record then return HideAll(record.name, record.realm) end
+		if record then return HideAll(record.name, record.surname or record.realm) end
 	end
 	_G.UnitNameUnmodified = _G.UnitName
 	_G.UnitClass = function(unit)
@@ -726,6 +834,18 @@ local function InstallReaders()
 		local record = Find(unit or "player")
 		return record ~= nil and Mock.inParty and (record == units.player or InGroup(record, "party", 4) ~= nil)
 	end
+	-- Records the invite: answer it with State.SetGroup.
+	_G.C_PartyInfo = _G.C_PartyInfo or {}
+	C_PartyInfo.InviteUnit = function(targetName)
+		invites.sent[#invites.sent + 1] = targetName
+	end
+	-- Answer the invite State.RequestInvite made; without one they do nothing.
+	_G.AcceptGroup = function() AnswerInvite("accepted") end
+	_G.DeclineGroup = function() AnswerInvite("declined") end
+	_G.UnitIsGroupLeader = function(unit)
+		local record = Find(unit)
+		return Hide(record ~= nil and record == leader)
+	end
 	_G.UnitInRaid = function(unit)
 		local record = Find(unit or "player")
 		if record and Mock.inRaid then return Hide(InGroup(record, "raid", 40)) end
@@ -785,7 +905,7 @@ local function InstallReaders()
 		local subgroup = Mock.raidSubgroups[index] or math.ceil(index / 5)
 		if not record then return "Raider" .. index, 0, subgroup end
 		local className, classFile = ClassInfo(record.class)
-		return record.name, 0, subgroup, record.level, className, classFile, Mock.zone, record.connected,
+		return record.name, record == leader and 2 or 0, subgroup, record.level, className, classFile, Mock.zone, record.connected,
 			record.dead == true, nil, false, record.role
 	end
 
@@ -878,6 +998,7 @@ function State.Install(mock, sample, isRestricted)
 	fallback.auras = {}
 	if sample.level == nil then fallback.level = nil end
 	units = { player = Copy(fallback) }
+	leader, invites = nil, { sent = {} }
 	InstallReaders()
 end
 
