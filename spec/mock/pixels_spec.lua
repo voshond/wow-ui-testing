@@ -318,5 +318,23 @@ describe("wowproof pixels and small widgets on wowmock", function()
 			assert.is_true(left >= 6 and left < 8)
 			assert.same({}, adapter.Gaps(edit))
 		end)
+
+		it("draws a tooltip's text above its NineSlice, which uses the tooltip's level", function()
+			local font = SystemFont()
+			if not font then return end
+			local tooltip = CreateFrame("GameTooltip", nil, UIParent, "GameTooltipTemplate")
+			tooltip:SetOwner(UIParent, "ANCHOR_NONE")
+			tooltip:SetPoint("TOPLEFT")
+			tooltip:SetText("Title", 1, 1, 1)
+			tooltip:AddLine("Line")
+			tooltip:Show()
+			local quads = Render(tooltip, { fontFile = function() return font end })
+			local lastPanel, firstGlyph = 0, math.huge
+			for index, quad in ipairs(quads) do
+				if quad.glyph then firstGlyph = math.min(firstGlyph, index) else lastPanel = index end
+			end
+			assert.is_true(lastPanel > 0 and firstGlyph < math.huge)
+			assert.is_true(lastPanel < firstGlyph)
+		end)
 	end)
 end)
