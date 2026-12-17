@@ -9,7 +9,7 @@ Blizzard client data.
 
 | Package | What it is |
 | --- | --- |
-| `wowproof/` | Renders the frame tree of a mocked client to SVG, PNG and an HTML contact sheet. Talks to widgets only through adapters. See [wowproof/README.md](wowproof/README.md). |
+| `wowproof/` | Renders the frame tree of a mocked client to PNG and an HTML contact sheet. Talks to widgets only through adapters. See [wowproof/README.md](wowproof/README.md). |
 | `wowtest/` | A busted-style spec runner for LuaJIT and Lua 5.1 (describe / it / before_each / after_each, path, name and tag filters, parallel runs), configured per addon by a `wut.config.lua`. |
 | `wowmock/` | A mocked WoW client that loads an addon through its TOC, fires events and timers, and is held to a generated snapshot of Blizzard's documented client API. |
 
@@ -20,8 +20,19 @@ build bump happens once for every addon.
 ## Requirements
 
 - LuaJIT (the BLP decoder, the quad backend and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
-- `rsvg-convert` (librsvg) for PNG proof, ImageMagick for `.tga`/`.blp` textures
-- FreeType (`libfreetype.so.6`) for the quad backend and the text measurer; librsvg and ImageMagick already pull it in
+- ImageMagick for `.tga`/`.blp` textures and atlas crops
+
+`wowproof` paints with one of two backends:
+
+| Backend | Selected by | Needs |
+| --- | --- | --- |
+| `quads` | default | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick (PNG decode and write) |
+| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `rsvg-convert` (librsvg) and fontconfig for PNG proof |
+
+Without LuaJIT or FreeType, `wowproof` warns once and uses `svg`. The `svg`
+backend gets no new features and goes away in the next minor release (see
+`docs/research/raster-backend.md`). ImageMagick and librsvg already pull in
+FreeType.
 
 ## Running the specs
 
