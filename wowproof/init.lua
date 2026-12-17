@@ -28,17 +28,30 @@ local function Backend(wanted)
 	return "svg"
 end
 
+-- The client's screen is 768 UI units high at scale 1. A display of
+-- { width, height } device pixels gives the screen in UI units and the
+-- device pixels per unit the snapshot draws (and snaps textures) at.
+local CLIENT_HEIGHT = 768
+
+local function Display(display)
+	if not display then return nil, nil end
+	local pixels = display.height / CLIENT_HEIGHT
+	return { width = display.width / pixels, height = CLIENT_HEIGHT }, pixels
+end
+Proof.CLIENT_HEIGHT = CLIENT_HEIGHT
+
 function Proof.New(options)
 	options = options or {}
 	local assets = options.assets or {}
 	local outDir = options.outDir or ".proof"
+	local screen, pixels = Display(options.display)
 	return setmetatable({
 		adapter = Scene.Validate(options.adapter),
 		assets = assets,
 		outDir = outDir,
 		cacheDir = outDir .. "/.cache",
-		screen = options.screen,
-		scale = options.scale or 2,
+		screen = options.screen or screen,
+		scale = options.scale or pixels or 2,
 		png = options.png ~= false,
 		title = options.title or "UI proof",
 		settle = options.settle,
@@ -97,7 +110,8 @@ local function LoadAtlas(self, name)
 	local uri = crop and Raster.DataUri(crop)
 	if not uri then return false end
 	return { uri = uri, png = crop, width = rect.width, height = rect.height,
-		rect = { left = info.left, right = info.right, top = info.top, bottom = info.bottom } }
+		rect = { left = info.left, right = info.right, top = info.top, bottom = info.bottom },
+		tiles = { h = info.tilesH == true, v = info.tilesV == true } }
 end
 
 function Proof:Atlas(name)
@@ -107,7 +121,7 @@ function Proof:Atlas(name)
 		self.atlases[name] = cached
 	end
 	if not cached then return nil end
-	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height, cached.rect
+	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height, cached.rect, cached.tiles
 end
 
 function Proof:Font(file)
@@ -182,6 +196,7 @@ function Proof:Render(region, options)
 	options = options or {}
 	local scale = options.scale or self.scale
 	local layout = Layout.New(self.adapter, self.screen, { measure = self:Measurer(scale) })
+	if self.adapter.Settle then self.adapter.Settle(layout, region) end
 	if self.settle then self.settle(layout, region) end
 	local svg, info = Paint.Render({
 		adapter = self.adapter,

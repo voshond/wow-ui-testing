@@ -65,12 +65,12 @@ end
 function Context:ImageDef(key, load)
 	local cached = self.images[key]
 	if cached ~= nil then return cached or nil end
-	local png, width, height, rect = load()
+	local png, width, height, rect, tiles = load()
 	if not png then
 		self.images[key] = false
 		return nil
 	end
-	local image = { id = png, width = width, height = height, rect = rect }
+	local image = { id = png, width = width, height = height, rect = rect, tiles = tiles }
 	self.images[key] = image
 	return image
 end
