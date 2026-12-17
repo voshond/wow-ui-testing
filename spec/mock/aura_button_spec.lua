@@ -250,6 +250,20 @@ describe("wowmock Blizzard aura buttons", function()
 			assert.same({ 72, 50 }, { container:GetSize() })
 		end)
 
+		it("assigns auras to buttons that deny addon access in combat, which addons still may not touch", function()
+			Container("target")
+			Mock.aurasSecret, Mock.inCombat = true, true
+			local button = container:GetAuraGroupFrame("buffs", 1)
+			local function Assigned() return Mock.RunUntainted(button.HasAuraInstance, button) end
+			local renew
+			assert.has_no_error(function() renew = State.AddAura("target", { icon = 135953 }) end)
+			assert.is_true(Assigned())
+			assert.has_no_error(function() container:UpdateAllAuras() end)
+			assert.has_no_error(function() State.RemoveAura("target", renew) end)
+			assert.is_false(Assigned())
+			assert.has_error(function() button:Hide() end, "expected the button to deny addon code")
+		end)
+
 		it("builds another batch of buttons when a group runs out", function()
 			for icon = 1, 12 do State.AddAura("player", { icon = icon, isHarmful = true }) end
 			Container("player")

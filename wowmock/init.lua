@@ -317,11 +317,15 @@ ObjectMT.__index = function(obj, key)
 	if type(key) ~= "string" then return nil end
 	if not Methods[key] then
 		-- Strict objects behave like real frames for unknown keys (nil), for code
-		-- that probes optional fields like frame.Health.
-		if rawget(obj, "__strict") then return nil end
+		-- that probes optional fields like frame.Health, and keep their
+		-- documented methods (Blizzard_Menu calls GetWindow on its owner).
+		if rawget(obj, "__strict") then
+			if not API.Method(rawget(obj, "__type"), key) then return nil end
 		-- Widget methods are PascalCase; lowercase keys are addon fields
 		-- (frame.anchor, a heal prediction calculator's values), nil until set.
-		if key:find("^%l") then return nil end
+		elseif key:find("^%l") then
+			return nil
+		end
 	end
 	-- Probes for methods other addons add (ElvUI's frame.StripTextures) or a
 	-- template's (frame.SetBackdrop) read nil, as in the client.
@@ -1514,7 +1518,8 @@ function Mock.DecorateAuraContainer(container)
 				fs:SetText("")
 			end
 			group.frames[#group.frames + 1] = button
-			options.initializeFrame(button)
+			-- The addon's callback keeps its taint inside the engine's update.
+			Mock.RunTainted(options.initializeFrame, button)
 		end
 	end
 	local function NewGroup(self, key, filter, options, count)
@@ -1531,7 +1536,12 @@ function Mock.DecorateAuraContainer(container)
 		local max = group.max or group.options.maxFrameCount or math.huge
 		local auras = {}
 		if s.unit and group.enabled then
+			-- The engine gives Blizzard's button code plain aura data: the mock's
+			-- secrets refuse comparisons even in untainted code.
+			local secret = Mock.aurasSecret
+			Mock.aurasSecret = false
 			auras = C_UnitAuras.GetUnitAuras(s.unit, group.filter, max ~= math.huge and max or nil)
+			Mock.aurasSecret = secret
 		end
 		while #group.frames < #auras do AddFrames(self, group, 10) end
 		for index, button in ipairs(group.frames) do
@@ -1588,7 +1598,7 @@ function Mock.DecorateAuraContainer(container)
 		for index, description in ipairs(described) do groups[index] = description.group end
 		flow:Apply(self, groups)
 	end
-	local function AssignAuras(self)
+	local function AssignAll(self)
 		local real = false
 		for _, key in ipairs(s.groupOrder) do
 			local group = s.groups[key]
@@ -1600,6 +1610,9 @@ function Mock.DecorateAuraContainer(container)
 		end
 		if real then ApplyLayout(self) end
 	end
+	-- The engine assigns auras as Blizzard code, so it may touch buttons that
+	-- deny tainted access, whichever addon call or event set it off.
+	local function AssignAuras(self) Mock.RunUntainted(AssignAll, self) end
 	s.assignAuras = AssignAuras
 	-- Blizzard asserts AuraUtil.IsValidFilterString on every filter string.
 	local function AssertFilter(filter)
