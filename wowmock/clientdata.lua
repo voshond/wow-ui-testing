@@ -1,19 +1,22 @@
 --[[
 Client data the mock installs: GlobalStrings and the GlobalColor table of the
 build wowmock/api.lua pins, from clientdata/globals/<build>.lua, and its atlas
-table, from clientdata/atlases/<build>.lua (scripts/global_tables.py and
-scripts/atlas_catalog.py generate them from the wago.tools exports pinned in
+table, from clientdata/atlases/<build>.lua, and its maps, from
+clientdata/maps/<build>.lua (scripts/global_tables.py, scripts/atlas_catalog.py
+and scripts/map_tables.py generate them from the wago.tools exports pinned in
 clientdata/<flavor>.json).
 
-The lib's tables keep only the strings and atlases wowmock, its fixtures and
-the Blizzard addons it loads use. A host adds its own subsets (--scan of
-either script) once with ClientData.Add(path); every Mock.Install then knows
-those strings and atlases too.
+The lib's tables keep only the strings, atlases and maps wowmock, its specs,
+fixtures and the Blizzard addons it loads use. A host adds its own subsets
+(--scan of any script) once with ClientData.Add(path); every Mock.Install then
+knows those strings, atlases and maps too.
 
   ClientData.Strings()   { [BaseTag] = text } of the lib's table and the added ones
   ClientData.Colors()    C_UIColor.GetColors(): { baseTag, color = { r, g, b, a } } in ID order
   ClientData.Atlas(name) the atlas's own name and { file, width, height, left, right, top,
                          bottom, tilesH, tilesV }, looked up case-insensitively like the client
+  ClientData.Maps()      { maps = { [uiMapID] = row }, assignments = { [ID] = row }, areas = { [areaID] = row } }
+                         of the lib's table and the added ones (rows as clientdata/maps/ describes them)
 ]]
 local API = require("wowmock.api")
 
@@ -26,11 +29,12 @@ end
 
 ClientData.PATH = Root() .. "/clientdata/globals/" .. API.DEFAULT_BUILD .. ".lua"
 ClientData.ATLAS_PATH = Root() .. "/clientdata/atlases/" .. API.DEFAULT_BUILD .. ".lua"
+ClientData.MAPS_PATH = Root() .. "/clientdata/maps/" .. API.DEFAULT_BUILD .. ".lua"
 
 local BUILD = API.DEFAULT_BUILD:match("%-([%d.]+)$")
 local tables = {}
 local added = {}
-local atlases
+local atlases, maps
 
 local function Read(path)
 	if not tables[path] then
@@ -47,7 +51,7 @@ function ClientData.Add(path)
 		if known == path then return end
 	end
 	added[#added + 1] = path
-	atlases = nil
+	atlases, maps = nil, nil
 end
 
 function ClientData.Strings()
@@ -86,6 +90,19 @@ function ClientData.Atlas(name)
 	local entry = type(name) == "string" and Atlases()[name:lower()]
 	if entry then return entry.name, entry.info end
 	return nil
+end
+
+function ClientData.Maps()
+	if not maps then
+		maps = { maps = {}, assignments = {}, areas = {} }
+		for _, path in ipairs({ ClientData.MAPS_PATH, unpack(added) }) do
+			local data = Read(path)
+			for key, rows in pairs(maps) do
+				for id, row in pairs(data[key] or {}) do rows[id] = row end
+			end
+		end
+	end
+	return maps
 end
 
 return ClientData
