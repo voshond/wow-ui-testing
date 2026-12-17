@@ -6,7 +6,8 @@ Spike WAP-2, 2026-12-17. It compares the current SVG output, rendered by
 ## Decision
 
 wowproof paints a flat quad list with its own rasteriser. The SVG backend is
-frozen and goes away once the quad backend is the default.
+frozen and goes away one minor release after the quad backend became the
+default (v0.2.0).
 
 - `wowproof/quads.lua` is a paint backend. Paint order, clipping, texture
   coordinates, nine-slice, atlases and models stay in `wowproof/paint.lua`
@@ -50,11 +51,12 @@ decoder and encoder over zlib through ffi.
 
 ## What happens to the SVG output
 
-1. Now: `svg` stays the default. It gets no new features. Text metrics
+1. Until v0.2.0: `svg` stays the default. It gets no new features. Text metrics
    (WAP-3), masks (WAP-5) and blend modes (WAP-9) are built on the quad
    backend only.
-2. When those three tasks are done: `quads` becomes the default in a minor
-   release. `backend = "svg"` still works for that minor version.
+2. Done in v0.2.0 (WAP-23): `quads` is the default. `backend = "svg"` and
+   `WOWPROOF_BACKEND=svg` still work for that minor version. Without LuaJIT or
+   FreeType, `Proof.New` warns once and uses `svg`.
 3. In the next minor release, the SVG backend and its `rsvg-convert` and
    fontconfig code (`Raster.SvgToPng`, `Raster.FontConfig`) are removed. The
    `.quads.txt` dump next to each PNG takes the place of the `.svg` file as the
