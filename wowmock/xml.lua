@@ -452,6 +452,7 @@ local function BuildFrame(frame, element, path, intrinsic)
 	local attributes = element.attributes
 	if attributes.id then Methods.SetID(frame, tonumber(attributes.id)) end
 	if attributes.frameStrata then frame:SetFrameStrata(attributes.frameStrata) end
+	if True(attributes.useParentLevel) then Methods.SetUsingParentLevel(frame, true) end
 	if attributes.frameLevel then frame:SetFrameLevel(tonumber(attributes.frameLevel)) end
 	if attributes.enableMouse then Methods.EnableMouse(frame, True(attributes.enableMouse)) end
 	if attributes.enableMouseClicks then Methods.SetMouseClickEnabled(frame, True(attributes.enableMouseClicks)) end

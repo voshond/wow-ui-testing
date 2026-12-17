@@ -507,6 +507,12 @@ function Methods:IsRolesetFiltered()
 	return RolesetFiltered(self)
 end
 
+-- A child's level under a parent at `level`: the same with useParentLevel
+-- (SetUsingParentLevel), else one above.
+local function ChildLevel(child, level)
+	return child.__state.usingParentLevel and level or level + 1
+end
+
 function Methods:SetParent(parent)
 	CheckLayoutAspect(self, parent, "SetParent")
 	local previous = self.__state.parent
@@ -516,10 +522,11 @@ function Methods:SetParent(parent)
 		parent.__state.kids[self] = true
 	end
 	self.__state.parent = parent
-	-- Like the client, a reparented frame moves to its new parent's level + 1.
+	-- Like the client, a reparented frame moves to its new parent's level + 1
+	-- (its level when it uses its parent's level).
 	local level = parent and rawget(parent, "__state") and parent.__state.level
 	if level and not self.__state.fixedLevel and not REGION_TYPES[self.__type] then
-		Methods.SetFrameLevel(self, level + 1)
+		Methods.SetFrameLevel(self, ChildLevel(self, level))
 	end
 end
 function Methods:GetParent() return self.__state.parent end
@@ -644,7 +651,7 @@ end
 local function RelevelChildren(frame)
 	for child in pairs(frame.__state.kids or {}) do
 		if not child.__state.fixedLevel and child.__state.parent == frame then
-			child.__state.level = frame.__state.level + 1
+			child.__state.level = ChildLevel(child, frame.__state.level)
 			RelevelChildren(child)
 		end
 	end
@@ -655,6 +662,13 @@ function Methods:SetFrameLevel(level)
 	if changed then RelevelChildren(self) end
 end
 function Methods:SetFixedFrameLevel(fixed) self.__state.fixedLevel = fixed == true end
+function Methods:SetUsingParentLevel(using)
+	self.__state.usingParentLevel = using == true
+	local parent = self.__state.parent
+	local level = parent and rawget(parent, "__state") and parent.__state.level
+	if level and not self.__state.fixedLevel then Methods.SetFrameLevel(self, ChildLevel(self, level)) end
+end
+function Methods:IsUsingParentLevel() return self.__state.usingParentLevel == true end
 function Methods:SetFrameStrata(strata) self.__state.strata = strata end
 function Methods:SetFixedFrameStrata(fixed) self.__state.fixedStrata = fixed == true end
 -- Button texture slots: an asset path fills the slot's own child texture,
