@@ -79,17 +79,6 @@ local function Exists(file)
 	return handle ~= nil
 end
 
--- A setup returns the proof, a function that builds it, or a table with a
--- Proof() function (the usual setup module).
-local function ProofFrom(value, file)
-	if type(value) == "function" then value = value() end
-	if type(value) == "table" and type(value.Proof) == "function" then value = value.Proof() end
-	if type(value) ~= "table" or type(value.Snapshot) ~= "function" then
-		Fail(file .. " must return a wowproof instance, a function that builds one, or a table with Proof()")
-	end
-	return value
-end
-
 -- Per name: the scenario with exactly that name, else every scenario whose
 -- name contains it. Keeps the scenarios' order.
 local function Select(scenarios, names)
@@ -132,15 +121,12 @@ local hostPath = {}
 for _, entry in ipairs(config.path) do hostPath[#hostPath + 1] = entry .. ";" end
 package.path = table.concat(hostPath) .. "./?.lua;./?/init.lua;" .. package.path
 
-local proof = ProofFrom(dofile(config.proof.setup), config.proof.setup)
+local proofLoaded, proof = pcall(Runner.LoadProof, config.proof.setup)
+if not proofLoaded then Fail(proof) end
 if options.out then proof.outDir = options.out end
 
-local scenarios = {}
-for _, file in ipairs(config.proof.scenarios) do
-	local list = dofile(file)
-	if type(list) ~= "table" then Fail(file .. " must return a list of { name, build, options } scenarios") end
-	for _, scenario in ipairs(list) do scenarios[#scenarios + 1] = scenario end
-end
+local scenariosLoaded, scenarios = pcall(Runner.LoadScenarios, config.proof.scenarios)
+if not scenariosLoaded then Fail(scenarios) end
 
 if options.list then
 	for _, scenario in ipairs(scenarios) do Print(scenario.name) end
