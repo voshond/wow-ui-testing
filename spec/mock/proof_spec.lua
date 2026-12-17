@@ -3,6 +3,7 @@ local Mock = Helpers.Mock
 local Proof = require("wowproof")
 local Raster = require("wowproof.raster")
 local MockState = require("wowproof.adapters.mock_state")
+local Scene = require("wowproof.scene")
 
 describe("wowproof on wowmock", function()
 	it("renders a frame built on the mock through the mock_state adapter", function()
@@ -163,6 +164,65 @@ describe("wowproof on wowmock", function()
 			local rgba, width = Rasterize.Render(scene, 1)
 			assert.equals(0, rgba:byte(1))
 			assert.equals(255, rgba:byte((8 * width + 8) * 4 + 1))
+		end)
+	end)
+
+	describe("the minimap's mask", function()
+		local adapter
+
+		before_each(function()
+			Mock.Install()
+			Mock.InstallUI()
+			adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
+			Minimap:SetSize(40, 40)
+			Minimap:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		end)
+
+		-- The Minimap on the quad backend, with a child button at its corner.
+		local function Render()
+			local Layout = require("wowproof.layout")
+			local Paint = require("wowproof.paint")
+			local Quads = require("wowproof.quads")
+			local Rasterize = require("wowproof.rasterize")
+			local button = CreateFrame("Frame", nil, Minimap)
+			button:SetSize(4, 4)
+			button:SetPoint("TOPLEFT", Minimap, "TOPLEFT", 0, 0)
+			local icon = button:CreateTexture(nil, "ARTWORK")
+			icon:SetColorTexture(1, 0, 0, 1)
+			icon:SetAllPoints(button)
+			local scene = Paint.Render({
+				adapter = adapter, root = Minimap, layout = Layout.New(adapter, { width = 400, height = 300 }),
+				pad = 0, context = Quads.Context, background = "#000000",
+			})
+			local rgba, width = Rasterize.Render(scene, 1)
+			return function(x, y) return rgba:byte((y * width + x) * 4 + 1, (y * width + x) * 4 + 3) end
+		end
+
+		it("keeps the mask file, round by default like the client", function()
+			assert.equals("Minimap", Minimap:GetObjectType())
+			assert.is_true(Minimap:IsObjectType("Frame"))
+			assert.equals(Scene.MINIMAP_MASK, adapter.Minimap(Minimap).mask)
+			Minimap:SetMaskTexture("Interface\\Buttons\\WHITE8X8")
+			assert.equals("Interface\\Buttons\\WHITE8X8", adapter.Minimap(Minimap).mask)
+			assert.is_nil(adapter.Minimap(UIParent))
+		end)
+
+		it("draws the map round through TempPortraitAlphaMask", function()
+			Minimap:SetMaskTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+			local Pixel = Render()
+			local Paint = require("wowproof.paint")
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(20, 20)))
+			-- Outside the circle the map is gone, but the child button stays whole.
+			assert.same({ 0, 0, 0 }, { Pixel(36, 36) })
+			assert.same({ 255, 0, 0 }, { Pixel(1, 1) })
+		end)
+
+		it("draws the map square through a solid file", function()
+			Minimap:SetMaskTexture("Interface\\Buttons\\WHITE8X8")
+			local Pixel = Render()
+			local Paint = require("wowproof.paint")
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(36, 36)))
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(20, 20)))
 		end)
 	end)
 
