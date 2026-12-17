@@ -95,7 +95,7 @@ local function True(value) return value == "true" end
 Xml.FRAME_TYPES = {}
 for tag in ([[Frame Button CheckButton Slider StatusBar EditBox ScrollFrame GameTooltip Cooldown Model PlayerModel
 	ModelScene ColorSelect MessageFrame ScrollingMessageFrame SimpleHTML MovieFrame EventFrame DropdownButton
-	ItemButton Minimap]]):gmatch("%S+") do
+	ItemButton Minimap QuestPOIFrame]]):gmatch("%S+") do
 	Xml.FRAME_TYPES[tag] = true
 end
 

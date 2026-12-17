@@ -121,7 +121,9 @@ Mock.Advance(2.5)
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
-  `Mock.API.UseSnapshot(path)` switches builds. GameTooltip's engine methods
+  `Mock.API.UseSnapshot(path)` switches builds. Frame types without their
+  own mock behaviour (`QuestPOIFrame`, `ItemButton`) are still held to their
+  documented methods, and their calls are recorded in `__calls`. GameTooltip's engine methods
   that the client's documentation leaves out (`SetOwner`, `AddLine`,
   `NumLines`, ...) are listed in `Mock.API.UNDOCUMENTED`.
 - A `GameTooltip` keeps its owner and lines (`wowmock/tooltip.lua`):
