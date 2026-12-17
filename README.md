@@ -44,7 +44,12 @@ luajit wowtest/cli.lua --tag shields    only tests tagged #shields
 luajit wowtest/cli.lua --times          also time each spec file
 ```
 
-A run that selects no tests fails. Lua 5.1 works as well as LuaJIT, except for
+A run that selects no tests fails. With `-j`, a spec file whose worker died
+before it reported a result fails too, and so does each file the run did not
+start after that. The FAIL line names the signal. Signal 9 is usually a memory
+cap or the OOM killer. Under LuaJIT the parent ignores SIGTERM while its
+workers run, so a memory-capped `systemd-run --scope` that stops every process
+still gets the summary and a non-zero exit. Lua 5.1 works as well as LuaJIT, except for
 specs that load the BLP decoder, the quad backend or the text measurer.
 
 ## Configuring wowtest

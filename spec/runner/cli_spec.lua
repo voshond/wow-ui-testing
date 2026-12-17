@@ -1,7 +1,7 @@
 local Config = require("wowtest.config")
 
-local function Run(args, config)
-	local command = Config.Quote(arg[-1] or "luajit") .. " wowtest/cli.lua --config "
+local function Run(args, config, prefix)
+	local command = (prefix or "") .. Config.Quote(arg[-1] or "luajit") .. " wowtest/cli.lua --config "
 		.. (config or "spec/fixtures/runner/wut.config.lua") .. " " .. args .. " 2>&1; echo \"exit=$?\""
 	local handle = io.popen(command)
 	local output = handle:read("*a")
@@ -54,6 +54,29 @@ describe("wowtest cli", function()
 		assert.is_true(Has(output, "in 2 processes"), output)
 		assert.is_true(Has(output, "(total, wall clock)"), output)
 		assert.is_true(Has(output, "3 passed, 0 failed"), output)
+	end)
+
+	it("fails the spec files of a killed worker and the files it never ran", function()
+		local output, code = Run("-j 2", "spec/fixtures/runner/killed.config.lua", "WUT_FIXTURE_KILL=worker ")
+		assert.equals(1, code, output)
+		assert.is_true(Has(output, "FAIL killer_check.lua did not finish: its worker was killed by signal 9 (SIGKILL"), output)
+		assert.is_true(Has(output, "  ok   slow_check.lua"), output)
+		assert.is_true(Has(output, "FAIL late_check.lua did not run: the run stopped after a worker was killed"), output)
+		assert.is_true(Has(output, "1 passed, 2 failed, 0 syntax errors"), output)
+	end)
+
+	it("reports its workers when SIGTERM stops the whole run, as a stopped systemd scope does", function()
+		local handle = io.popen("command -v setsid")
+		local setsid = handle:read("*l")
+		handle:close()
+		-- Without ffi (plain Lua 5.1) the parent cannot ignore SIGTERM.
+		if not setsid or not pcall(require, "ffi") then return end
+		local output, code = Run("-j 2", "spec/fixtures/runner/killed.config.lua", "WUT_FIXTURE_KILL=group setsid -w ")
+		assert.equals(1, code, output)
+		assert.is_true(Has(output, "FAIL killer_check.lua did not finish: its worker was killed by signal 15"), output)
+		assert.is_true(Has(output, "FAIL late_check.lua did not run"), output)
+		-- slow_check.lua may start before or after the signal, so it may pass or fail.
+		assert.is_true(output:match("%d passed, [23] failed, 0 syntax errors") ~= nil, output)
 	end)
 
 	it("isolates globals between spec files in a serial run", function()
