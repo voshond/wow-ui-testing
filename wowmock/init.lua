@@ -2225,19 +2225,17 @@ function Mock.Install()
 		return version, build, "Oct 16 2026", major * 10000 + minor * 100 + patch
 	end
 	_G.C_UIFileAsset = { IsKnownFile = function() return true end }
-	-- Atlas metadata (AtlasInfo); tests may override entries by atlas name.
-	-- Unknown atlases return nil, like the client. Class icons default square.
+	-- Atlas metadata (AtlasInfo) from the pinned atlas table; tests may
+	-- override entries by atlas name. Unknown atlases return nil, like the client.
 	Mock.atlasInfo = {}
 	_G.C_Texture = {
 		GetAtlasInfo = function(atlas)
-			local info = Mock.atlasInfo[atlas]
-			if info == nil and atlas:lower():find("^classicon%-") then
-				info = { width = 64, height = 64 }
-			end
+			local name, info = atlas, Mock.atlasInfo[atlas]
+			if info == nil then name, info = ClientData.Atlas(atlas) end
 			if not info then return nil end
-			-- Optional info.uv matches the four texture coordinate fields below.
-			local rect = info.uv or { 0, 1, 0, 1 }
-			return { elementName = atlas, width = info.width, height = info.height,
+			-- An override's optional info.uv holds the four texture coordinate fields below.
+			local rect = info.uv or { info.left or 0, info.right or 1, info.top or 0, info.bottom or 1 }
+			return { elementName = name, file = info.file, width = info.width, height = info.height,
 				rawSize = { x = info.width, y = info.height },
 				leftTexCoord = rect[1], rightTexCoord = rect[2],
 				topTexCoord = rect[3], bottomTexCoord = rect[4],

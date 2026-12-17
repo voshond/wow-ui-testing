@@ -255,17 +255,11 @@ describe("wowmock gaps from Socialite's proof", function()
 	end)
 
 	it("builds Blizzard's TooltipBackdropTemplate NineSlice and colours it through its mixin", function()
-		for _, atlas in ipairs({ "Tooltip-NineSlice-CornerTopLeft", "Tooltip-NineSlice-CornerTopRight",
-			"Tooltip-NineSlice-CornerBottomLeft", "Tooltip-NineSlice-CornerBottomRight", "_Tooltip-NineSlice-EdgeTop",
-			"_Tooltip-NineSlice-EdgeBottom", "!Tooltip-NineSlice-EdgeLeft", "!Tooltip-NineSlice-EdgeRight",
-			"Tooltip-NineSlice-Center" }) do
-			Mock.atlasInfo[atlas] = { width = 8, height = 8 }
-		end
 		local frame = CreateFrame("Frame", nil, UIParent, "TooltipBackdropTemplate")
 		local nineSlice = frame.NineSlice
 		assert.equals(frame, nineSlice:GetParent())
 		assert.equals("Tooltip-NineSlice-Center", nineSlice.Center.__state.atlas)
-		assert.same({ 8, 8 }, { nineSlice.TopLeftCorner:GetSize() })
+		assert.same({ 7, 7 }, { nineSlice.TopLeftCorner:GetSize() })
 		assert.same({ "TOPLEFT", nineSlice.TopLeftCorner, "TOPRIGHT", 0, 0 }, { nineSlice.TopEdge:GetPoint(1) })
 		local r, g, b = TOOLTIP_DEFAULT_BACKGROUND_COLOR:GetRGB()
 		assert.same({ r, g, b, 1 }, { frame:GetBackdropColor() })

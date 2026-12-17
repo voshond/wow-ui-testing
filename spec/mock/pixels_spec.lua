@@ -182,6 +182,27 @@ describe("wowproof pixels and small widgets on wowmock", function()
 			assert.equals(36, #quads)
 			assert.same({ 4, 0, 4, 4, 12, 0, 12, 4 }, quads[2].pos)
 		end)
+
+		it("draws a Blizzard NineSlice layout's corner and edge atlases from the pinned atlas table", function()
+			frame:SetSize(300, 200)
+			NineSliceUtil.ApplyLayoutByName(frame, "ButtonFrameTemplateNoPortrait")
+			assert.same({ 75, 75 }, { frame.TopLeftCorner:GetSize() })
+			local atlas = function(name)
+				local info = C_Texture.GetAtlasInfo(name)
+				return info.elementName .. ".png", info.width, info.height,
+					{ left = info.leftTexCoord, right = info.rightTexCoord, top = info.topTexCoord, bottom = info.bottomTexCoord },
+					{ h = info.tilesHorizontally, v = info.tilesVertically }
+			end
+			local drawn = {}
+			for _, quad in ipairs(Render(frame, { atlas = atlas })) do drawn[quad.image] = true end
+			assert.same({
+				["UI-Frame-Metal-CornerTopLeft.png"] = true, ["UI-Frame-Metal-CornerTopRight.png"] = true,
+				["UI-Frame-Metal-CornerBottomLeft.png"] = true, ["UI-Frame-Metal-CornerBottomRight.png"] = true,
+				["_UI-Frame-Metal-EdgeTop.png"] = true, ["_UI-Frame-Metal-EdgeBottom.png"] = true,
+				["!UI-Frame-Metal-EdgeLeft.png"] = true, ["!UI-Frame-Metal-EdgeRight.png"] = true,
+			}, drawn)
+			assert.same({}, adapter.Gaps(frame.TopEdge))
+		end)
 	end)
 
 	describe("frames", function()
