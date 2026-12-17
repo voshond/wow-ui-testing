@@ -44,6 +44,18 @@ describe("wowmock font string metrics", function()
 		assert.equals(10, text:GetStringHeight())
 	end)
 
+	it("reads its shadow from the font object until it sets its own", function()
+		assert.same({ 1, -1 }, { text:GetShadowOffset() })
+		assert.same({ 0, 0, 0, 1 }, { text:GetShadowColor() })
+		local plain = frame:CreateFontString(nil, "ARTWORK", "GameTooltipText")
+		assert.same({ 0, 0 }, { plain:GetShadowOffset() })
+		text:SetShadowOffset(2, -2)
+		text:SetShadowColor(1, 0, 0, 0.5)
+		assert.same({ 2, -2 }, { text:GetShadowOffset() })
+		assert.same({ 1, 0, 0, 0.5 }, { text:GetShadowColor() })
+		assert.same({ 1, -1 }, { GameFontNormalSmall:GetShadowOffset() })
+	end)
+
 	if not FRIZ then
 		io.stderr:write("wowmock text spec: Fonts\\FRIZQT__.TTF is not cached and can't be fetched; measured specs skipped\n")
 		return

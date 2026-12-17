@@ -263,6 +263,8 @@ return function(options)
 		local fontObject = FontObject(state.fontObject)
 		local inherited = fontObject and State(fontObject)
 		font = font or (inherited and inherited.font) or {}
+		local shadowOffset = state.shadowOffset or (inherited and inherited.shadowOffset)
+		local shadowColor = state.shadowColor or (inherited and inherited.shadowColor)
 		local justifyH = state.justifyH or (LastCall(region, "SetJustifyH") or {})[2]
 		local justifyV = state.justifyV or (LastCall(region, "SetJustifyV") or {})[2]
 		return {
@@ -277,7 +279,18 @@ return function(options)
 			nonSpaceWrap = state.nonSpaceWrap,
 			maxLines = Plain(state.maxLines),
 			spacing = Plain(state.spacing),
+			shadow = shadowOffset and {
+				x = Plain(shadowOffset[1]) or 0, y = Plain(shadowOffset[2]) or 0,
+				color = Color(shadowColor) or { 0, 0, 0, 1 },
+			} or nil,
 		}
+	end
+
+	-- A |cnNAME: colour code's colour: the global colour object NAME.
+	function adapter.NamedColor(name)
+		local color = globals[name]
+		if type(color) ~= "table" or type(color.r) ~= "number" then return nil end
+		return { color.r, color.g, color.b, color.a or 1 }
 	end
 
 	return adapter

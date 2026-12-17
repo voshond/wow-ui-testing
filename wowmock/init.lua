@@ -888,6 +888,23 @@ function Methods:SetMaxLines(lines) self.__state.maxLines = lines end
 function Methods:GetMaxLines() return self.__state.maxLines or 0 end
 function Methods:SetSpacing(spacing) self.__state.spacing = spacing end
 function Methods:GetSpacing() return self.__state.spacing or 0 end
+-- A font string without its own shadow reads its font object's; fonts and
+-- font strings start with none (offset 0, 0 in black).
+local function FontObjectState(region)
+	local object = region.__state.fontObject
+	if type(object) == "string" then object = rawget(_G, object) end
+	return type(object) == "table" and rawget(object, "__state") or {}
+end
+function Methods:SetShadowOffset(x, y) self.__state.shadowOffset = { x, y } end
+function Methods:GetShadowOffset()
+	local offset = self.__state.shadowOffset or FontObjectState(self).shadowOffset or { 0, 0 }
+	return offset[1], offset[2]
+end
+function Methods:SetShadowColor(r, g, b, a) self.__state.shadowColor = { r, g, b, a or 1 } end
+function Methods:GetShadowColor()
+	local color = self.__state.shadowColor or FontObjectState(self).shadowColor or { 0, 0, 0, 1 }
+	return color[1], color[2], color[3], color[4]
+end
 
 -- Backdrop (BackdropTemplate)
 local borderPieces = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
@@ -1791,6 +1808,7 @@ function Mock.Install()
 		return NewObject("Font", nil, name)
 	end
 	-- Blizzard_Fonts_Shared/Shared/Fonts.xml: the default GameFont set (roman).
+	-- The GameFont families have a 1, -1 black shadow; the tooltip ones none.
 	for _, font in ipairs({
 		{ "GameFontNormal", 12, 1, 0.82, 0 }, { "GameFontNormalSmall", 10, 1, 0.82, 0 },
 		{ "GameFontNormalLarge", 16, 1, 0.82, 0 }, { "GameFontHighlight", 12, 1, 1, 1 },
@@ -1802,6 +1820,10 @@ function Mock.Install()
 		local object = CreateFont(font[1])
 		object:SetFont([[Fonts\FRIZQT__.TTF]], font[2], "")
 		object:SetTextColor(font[3], font[4], font[5])
+		if font[1]:find("^GameFont") then
+			object:SetShadowOffset(1, -1)
+			object:SetShadowColor(0, 0, 0, 1)
+		end
 	end
 	-- Blizzard_SharedXMLBase/Color.lua: every DB colour becomes <baseTag> and
 	-- <baseTag>_CODE.

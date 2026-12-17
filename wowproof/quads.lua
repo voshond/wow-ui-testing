@@ -164,35 +164,10 @@ end
 
 -- Text
 
--- Grows a glyph's coverage by radius pixels, for OUTLINE and THICKOUTLINE.
-local function Dilate(glyph, radius)
-	local key = "outline" .. radius
-	if glyph[key] then return glyph[key] end
-	local ffi = require("ffi")
-	local width, height = glyph.width + radius * 2, glyph.height + radius * 2
-	local alpha = ffi.new("uint8_t[?]", math.max(width * height, 1))
-	for y = 0, height - 1 do
-		for x = 0, width - 1 do
-			local best = 0
-			for dy = -radius, radius do
-				local sy = y - radius + dy
-				if sy >= 0 and sy < glyph.height then
-					for dx = -radius, radius do
-						local sx = x - radius + dx
-						if sx >= 0 and sx < glyph.width and dx * dx + dy * dy <= radius * radius + radius then
-							local value = glyph.alpha[sy * glyph.width + sx]
-							if value > best then best = value end
-						end
-					end
-				end
-			end
-			alpha[y * width + x] = best
-		end
-	end
-	local outline = { width = width, height = height, alpha = alpha, left = glyph.left - radius, top = glyph.top + radius }
-	glyph[key] = outline
-	return outline
-end
+local Glyphs
+
+-- Stroke radius of OUTLINE and THICKOUTLINE, in UI units.
+local OUTLINE_RADIUS, THICK_OUTLINE_RADIUS = 0.75, 1.5
 
 function Context:GlyphQuad(bitmap, penX, baseline, color, alpha)
 	if bitmap.width == 0 or bitmap.height == 0 then return end
@@ -228,10 +203,14 @@ function Context:TextLayout(region, text, rect)
 		maxLines = text.maxLines,
 		spacing = text.spacing,
 		color = text.color or Paint.DEFAULT_TEXT_COLOR,
+		namedColor = self.adapter.NamedColor,
 		iconSize = function(icon, height) return self:IconSize(icon, height) end,
 	}), effective
 end
 
+-- Like the client, a font string draws in passes: its shadow at the shadow
+-- offset, then the outline, then the glyphs. Text stays inside its region's
+-- width (with room for the shadow and outline); the line limit cuts it below.
 function Context:DrawText(region, rect, alpha)
 	local text = self.adapter.Text(region)
 	if not text or text.text == nil or tostring(text.text) == "" then return end
@@ -240,41 +219,54 @@ function Context:DrawText(region, rect, alpha)
 		self:DrawPlaceholder(rect, alpha)
 		return
 	end
+	Glyphs = Glyphs or require("wowproof.glyphs")
 	local scale = self.scale
 	local flags = text.flags or ""
 	local outline = flags:find("OUTLINE", 1, true)
-		and math.max(1, math.floor(layout.scale * (flags:find("THICK", 1, true) and 1.2 or 0.6) + 0.5)) or nil
+		and layout.scale * (flags:find("THICK", 1, true) and THICK_OUTLINE_RADIUS or OUTLINE_RADIUS) or nil
+	local shadow = text.shadow
+	if shadow and shadow.x == 0 and shadow.y == 0 then shadow = nil end
+	local shadowX = shadow and math.floor(shadow.x * effective * scale + 0.5) / scale or 0
+	local shadowY = shadow and math.floor(-shadow.y * effective * scale + 0.5) / scale or 0
+	local pad = math.abs(shadowX) + (outline or 0) / scale + 1 / scale
+	self:PushClip({ left = rect.left - pad, top = rect.top - 1e6, width = rect.width + pad * 2, height = 2e6 })
+
 	local lineHeight, spacing = layout.lineHeight * effective, layout.spacing * effective
 	local block = layout.height * effective
 	local top = rect.top + (rect.height - block) / 2
 	if text.justifyV == "TOP" then top = rect.top elseif text.justifyV == "BOTTOM" then top = rect.top + rect.height - block end
 	local justify = text.justifyH or "CENTER"
-	for index, line in ipairs(layout.lines) do
-		local lineTop = top + (index - 1) * (lineHeight + spacing)
-		local baseline = math.floor((lineTop + layout.ascent * effective) * scale + 0.5) / scale
-		local width = line.width * effective
-		local left = rect.left
-		if justify == "CENTER" then left = rect.left + (rect.width - width) / 2 elseif justify == "RIGHT" then left = rect.left + rect.width - width end
-		local pen = math.floor(left * scale + 0.5)
-		for pass = outline and 1 or 2, 2 do
+	local passes = {}
+	if shadow then passes[#passes + 1] = { x = shadowX, y = shadowY, color = shadow.color, stroked = outline } end
+	if outline then passes[#passes + 1] = { x = 0, y = 0, color = BLACK, stroked = outline } end
+	passes[#passes + 1] = { x = 0, y = 0 }
+	for _, pass in ipairs(passes) do
+		for index, line in ipairs(layout.lines) do
+			local lineTop = top + (index - 1) * (lineHeight + spacing)
+			local baseline = math.floor((lineTop + layout.ascent * effective) * scale + 0.5) / scale + pass.y
+			local width = line.width * effective
+			local left = rect.left
+			if justify == "CENTER" then left = rect.left + (rect.width - width) / 2 elseif justify == "RIGHT" then left = rect.left + rect.width - width end
+			local pen = math.floor(left * scale + 0.5)
 			for _, placed in ipairs(line.items) do
-				local item, x = placed.item, (pen + placed.x) / scale
+				local item = placed.item
 				if item.icon then
-					if pass == 2 then
+					if not pass.color then
 						local iconWidth, iconHeight = item.width * effective, item.height * effective
 						local middle = lineTop + lineHeight / 2
 						self:PaintTexture(item.icon.texture, {
-							left = x + item.icon.x * effective, top = middle - iconHeight / 2 - item.icon.y * effective,
+							left = (pen + placed.x) / scale + item.icon.x * effective, top = middle - iconHeight / 2 - item.icon.y * effective,
 							width = iconWidth, height = iconHeight,
 						}, alpha)
 					end
 				else
-					local bitmap = pass == 1 and Dilate(item.glyph, outline) or item.glyph
-					self:GlyphQuad(bitmap, math.floor(pen + placed.x + 0.5) / scale, baseline, pass == 1 and BLACK or item.color, alpha)
+					local bitmap = pass.stroked and Glyphs.Stroked(layout.sized, item.glyph, pass.stroked) or item.glyph
+					self:GlyphQuad(bitmap, math.floor(pen + placed.x + 0.5) / scale + pass.x, baseline, pass.color or item.color, alpha)
 				end
 			end
 		end
 	end
+	self:PopClip()
 end
 
 function Context:Finish(view, width, height, background)

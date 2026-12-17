@@ -7,6 +7,7 @@ local Markup = require("wowproof.markup")
 local Text = {}
 
 local SPACE = 32
+local ELLIPSIS = "..."
 local MAX_CACHE = 4096
 -- Device pixels a line may pass its bound by: a region sized to its own text
 -- comes back through the scale with rounding noise and must not wrap.
@@ -25,7 +26,7 @@ end
 local function Items(o, sized)
 	local lines, current, previous = {}, {}, nil
 	lines[1] = current
-	for _, segment in ipairs(Markup.Segments(o.text, o.color)) do
+	for _, segment in ipairs(Markup.Segments(o.text, o.color, o.namedColor)) do
 		if segment.icon then
 			local width, height = (o.iconSize or DefaultIconSize)(segment.icon, o.height)
 			current[#current + 1] = {
@@ -116,12 +117,40 @@ local function Wrap(items, bound, nonSpaceWrap)
 	return lines, overflow
 end
 
+-- The line cut to fit "..." inside the bound (no bound: appended), like
+-- the client's last visible line and a line too wide for its region.
+local function Ellipsize(line, bound, sized, color)
+	local items = {}
+	for index, placed in ipairs(line.items) do items[index] = placed.item end
+	local dots, previous = {}, nil
+	for _, code in ipairs(Glyphs.Codes(ELLIPSIS)) do
+		local glyph = Glyphs.Glyph(sized, code)
+		dots[#dots + 1] = { code = code, glyph = glyph, advance = glyph.advance, kern = Glyphs.Kerning(sized, previous, glyph.index) }
+		previous = glyph.index
+	end
+	local dotsWidth = SpanWidth(dots, 1, #dots)
+	local keep = #items
+	local function Fits()
+		return not bound or keep == 0 or SpanWidth(items, 1, keep) + dotsWidth <= bound + SLACK
+	end
+	while keep > 0 and (IsSpace(items[keep]) or not Fits()) do keep = keep - 1 end
+	local last = items[keep]
+	for index, dot in ipairs(dots) do
+		dot.color = last and last.color or color
+		if index == 1 then
+			dot.kern = last and last.glyph and Glyphs.Kerning(sized, last.glyph.index, dot.glyph.index) or 0
+		end
+		items[keep + index] = dot
+	end
+	return Line(items, 1, keep + #dots)
+end
+
 local function Key(o)
 	local color = o.color or {}
 	return table.concat({
 		color[1] or "", color[2] or "", color[3] or "", color[4] or "",
 		o.file, o.height, o.scale, o.width or 0, o.maxHeight or 0, tostring(o.wordWrap ~= false),
-		tostring(o.nonSpaceWrap == true), o.maxLines or 0, o.spacing or 0, o.text,
+		tostring(o.nonSpaceWrap == true), o.maxLines or 0, o.spacing or 0, tostring(o.namedColor), o.text,
 	}, "\1")
 end
 
@@ -130,7 +159,9 @@ local cache, cached = {}, 0
 -- options: text, file (.ttf path), height (font height in UI units), scale
 -- (device pixels per UI unit, default 1), width and maxHeight (bounds, 0 =
 -- none), wordWrap (default true), nonSpaceWrap, maxLines (0 = none), spacing,
--- color (base colour of the runs) and iconSize(icon, height) -> width, height.
+-- color (base colour of the runs), namedColor(name) -> colour for |cn codes
+-- and iconSize(icon, height) -> width, height. A cut last line and a line
+-- wider than the width end in "...".
 -- Returns nil when the font file does not load. Sizes are in UI units:
 -- { lines = { { items = { { item, x } }, width } }, width, unbounded, height,
 --   lineHeight, ascent, numLines, truncated, sized, scale }
@@ -167,15 +198,20 @@ function Text.Layout(options)
 	if (o.maxHeight or 0) > 0 then
 		limit = math.min(limit, math.max(1, math.floor((o.maxHeight + o.spacing) / (lineHeight + o.spacing) + 1e-6)))
 	end
-	if #lines > limit then
+	local cut = #lines > limit
+	if cut then
 		truncated = true
 		for index = #lines, limit + 1, -1 do lines[index] = nil end
 	end
 
+	-- The measured width is the text's; the "..." only changes what draws.
 	local widest = 0
-	for _, line in ipairs(lines) do
-		line.width = line.pixels / scale
-		widest = math.max(widest, line.width)
+	for index, line in ipairs(lines) do
+		widest = math.max(widest, line.pixels / scale)
+		if (cut and index == #lines) or (bound and line.pixels > bound + SLACK) then
+			lines[index] = Ellipsize(line, bound, sized, o.color)
+		end
+		lines[index].width = lines[index].pixels / scale
 	end
 	local layout = {
 		lines = lines,
