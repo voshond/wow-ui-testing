@@ -588,6 +588,11 @@ function Methods:CreateTexture(name, layer)
 	t.__state.layer = layer
 	return t
 end
+function Methods:CreateMaskTexture(name, layer, template, sublevel)
+	local mask = NewObject("MaskTexture", self, name)
+	mask.__state.layer, mask.__state.sublevel = layer, sublevel
+	return mask
+end
 function Methods:CreateLine(name, layer)
 	local line = NewObject("Line", self, name)
 	line.__state.layer = layer
@@ -679,7 +684,12 @@ function Methods:SetTimeSpan(start, finish)
 end
 
 -- Texture
-function Methods:SetTexture(texture) self.__state.texture = texture end
+-- Wrap modes ("CLAMP", "REPEAT", "CLAMPTOBLACKADDITIVE") decide what a mask
+-- shows outside its own rect.
+function Methods:SetTexture(texture, wrapH, wrapV)
+	self.__state.texture = texture
+	self.__state.wrapH, self.__state.wrapV = wrapH, wrapV
+end
 function Methods:SetTexCoord(...) self.__state.texCoords = { ... } end
 function Methods:SetBlendMode(mode) self.__state.blendMode = mode end
 function Methods:SetTextureSliceMargins(left, top, right, bottom)
@@ -691,8 +701,10 @@ function Methods:GetTextureSliceMargins()
 end
 function Methods:SetTextureSliceMode(mode) self.__state.sliceMode = mode end
 function Methods:GetTextureSliceMode() return self.__state.sliceMode end
+-- Like SetVertexColor, it sets the vertex colours: each replaces the other.
 function Methods:SetGradient(orientation, minColor, maxColor)
 	self.__state.gradient = { orientation, { minColor:GetRGBA() }, { maxColor:GetRGBA() } }
+	self.__state.vertexColor = nil
 end
 function Methods:SetDesaturated(desaturated)
 	Record(self, "SetDesaturated", desaturated)
@@ -704,7 +716,27 @@ function Methods:SetDesaturation(strength)
 	self.__state.desaturation = strength
 end
 function Methods:GetTexture() return self.__state.texture end
-function Methods:SetVertexColor(r, g, b, a) self.__state.vertexColor = { r, g, b, a } end
+-- A texture's masks, in the order they were added; each adds once.
+function Methods:AddMaskTexture(mask)
+	local masks = self.__state.masks or {}
+	self.__state.masks = masks
+	for _, added in ipairs(masks) do
+		if added == mask then return end
+	end
+	masks[#masks + 1] = mask
+end
+function Methods:RemoveMaskTexture(mask)
+	local masks = self.__state.masks or {}
+	for index = #masks, 1, -1 do
+		if masks[index] == mask then table.remove(masks, index) end
+	end
+end
+function Methods:GetNumMaskTextures() return #(self.__state.masks or {}) end
+function Methods:GetMaskTexture(index) return (self.__state.masks or {})[index] end
+function Methods:SetVertexColor(r, g, b, a)
+	self.__state.vertexColor = { r, g, b, a }
+	self.__state.gradient = nil
+end
 function Methods:SetColorTexture(r, g, b, a) self.__state.colorTexture = { r, g, b, a } end
 -- Like the client, the texture then reports the atlas's file and drops
 -- earlier texture coordinates: the atlas brings its own sub-rectangle.
@@ -860,6 +892,23 @@ function Methods:SetMaxLines(lines) self.__state.maxLines = lines end
 function Methods:GetMaxLines() return self.__state.maxLines or 0 end
 function Methods:SetSpacing(spacing) self.__state.spacing = spacing end
 function Methods:GetSpacing() return self.__state.spacing or 0 end
+-- A font string without its own shadow reads its font object's; fonts and
+-- font strings start with none (offset 0, 0 in black).
+local function FontObjectState(region)
+	local object = region.__state.fontObject
+	if type(object) == "string" then object = rawget(_G, object) end
+	return type(object) == "table" and rawget(object, "__state") or {}
+end
+function Methods:SetShadowOffset(x, y) self.__state.shadowOffset = { x, y } end
+function Methods:GetShadowOffset()
+	local offset = self.__state.shadowOffset or FontObjectState(self).shadowOffset or { 0, 0 }
+	return offset[1], offset[2]
+end
+function Methods:SetShadowColor(r, g, b, a) self.__state.shadowColor = { r, g, b, a or 1 } end
+function Methods:GetShadowColor()
+	local color = self.__state.shadowColor or FontObjectState(self).shadowColor or { 0, 0, 0, 1 }
+	return color[1], color[2], color[3], color[4]
+end
 
 -- Backdrop (BackdropTemplate)
 local borderPieces = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
@@ -1766,6 +1815,7 @@ function Mock.Install()
 		return NewObject("Font", nil, name)
 	end
 	-- Blizzard_Fonts_Shared/Shared/Fonts.xml: the default GameFont set (roman).
+	-- The GameFont families have a 1, -1 black shadow; the tooltip ones none.
 	for _, font in ipairs({
 		{ "GameFontNormal", 12, 1, 0.82, 0 }, { "GameFontNormalSmall", 10, 1, 0.82, 0 },
 		{ "GameFontNormalLarge", 16, 1, 0.82, 0 }, { "GameFontHighlight", 12, 1, 1, 1 },
@@ -1777,6 +1827,10 @@ function Mock.Install()
 		local object = CreateFont(font[1])
 		object:SetFont([[Fonts\FRIZQT__.TTF]], font[2], "")
 		object:SetTextColor(font[3], font[4], font[5])
+		if font[1]:find("^GameFont") then
+			object:SetShadowOffset(1, -1)
+			object:SetShadowColor(0, 0, 0, 1)
+		end
 	end
 	-- Blizzard_SharedXMLBase/Color.lua: every DB colour becomes <baseTag> and
 	-- <baseTag>_CODE.

@@ -183,6 +183,7 @@ local function CreateRegion(frame, element, kind, layer)
 		if attributes.file then region:SetTexture(attributes.file) end
 		if attributes.atlas then region:SetAtlas(attributes.atlas, True(attributes.useAtlasSize)) end
 		if attributes.alphaMode then region:SetBlendMode(attributes.alphaMode) end
+		if True(attributes.desaturated) then region:SetDesaturated(true) end
 		if Child(element, "Color") then region:SetColorTexture(Color(element)) end
 		local coords = Child(element, "TexCoords")
 		if coords then

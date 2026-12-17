@@ -24,6 +24,14 @@ local function Corners(rect)
 	return { left, top, left, bottom, right, top, right, bottom }
 end
 
+-- SetTexCoord's 4 or 8 values (nil for all of it) as the 8 corner values.
+local function CornerUV(coords)
+	if not coords or #coords < 4 then return FULL_UV end
+	if #coords >= 8 then return coords end
+	local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
+	return { left, top, left, bottom, right, top, right, bottom }
+end
+
 local function Scaled(color, alpha)
 	return { color[1] or 1, color[2] or 1, color[3] or 1, Clamp((color[4] or 1) * alpha) }
 end
@@ -32,12 +40,14 @@ function Context:Quads()
 	self.quads = self.quads or {}
 	self.groups = self.groups or {}
 	self.clipStack = self.clipStack or {}
+	self.maskStack = self.maskStack or {}
 	return self.quads
 end
 
 function Context:Add(quad)
 	local quads = self:Quads()
 	quad.clip = self.clipStack[#self.clipStack]
+	quad.masks = self.maskStack[#self.maskStack]
 	local group = self.groups[#self.groups]
 	if group then
 		quad.blend = quad.blend or group.blend
@@ -94,9 +104,57 @@ function Context:PopClip()
 	self.clipStack[#self.clipStack] = nil
 end
 
-function Context:GroupColor()
+-- Each quad mask is { rect, image (a PNG path or nil), uv, shape, alpha,
+-- wrapH, wrapV }; wowproof.rasterize multiplies the quad's alpha by them.
+function Context:PushMasks(region)
+	local masks = self:Masks(region)
+	if not masks then return false end
+	self:Quads()
+	local quadMasks = {}
+	for index, mask in ipairs(masks) do
+		quadMasks[index] = {
+			rect = mask.rect,
+			image = mask.image and mask.image.id,
+			uv = CornerUV(mask.coords),
+			shape = mask.shape,
+			alpha = mask.alpha,
+			wrapH = mask.wrapH,
+			wrapV = mask.wrapV,
+		}
+	end
+	self.maskStack[#self.maskStack + 1] = quadMasks
+	return true
+end
+
+function Context:PopMasks()
+	self.maskStack[#self.maskStack] = nil
+end
+
+-- Image pieces multiply their texture by these colours.
+Context.tintsGradients = true
+
+-- The group's colour at each corner of target: its tint, or its gradient
+-- over the whole texture's rect, so nine-slice pieces share one gradient.
+function Context:GroupColors(target)
 	local group = self.groups[#self.groups] or {}
-	return Scaled(Multiply(WHITE, group.tint), group.alpha or 1)
+	local alpha, gradient = group.alpha or 1, group.gradient
+	if not gradient then
+		local color = Scaled(Multiply(WHITE, group.tint), alpha)
+		return { color, color, color, color }
+	end
+	local rect, from, to = gradient.rect, gradient.from, gradient.to
+	local function At(x, y)
+		-- Like SetGradient: horizontal runs left to right, vertical bottom to top.
+		local f = gradient.vertical and (rect.top + rect.height - y) / math.max(rect.height, 1e-9)
+			or (x - rect.left) / math.max(rect.width, 1e-9)
+		f = Clamp(f)
+		local color = {}
+		for index = 1, 4 do color[index] = (from[index] or 1) * (1 - f) + (to[index] or 1) * f end
+		return Scaled(color, alpha)
+	end
+	local left, top = target.left, target.top
+	local right, bottom = left + target.width, top + target.height
+	return { At(left, top), At(left, bottom), At(right, top), At(right, bottom) }
 end
 
 function Context:DrawImagePiece(image, target, source)
@@ -104,24 +162,17 @@ function Context:DrawImagePiece(image, target, source)
 	local width, height = image.width or 1, image.height or 1
 	local left, right = source.left / width, (source.left + source.width) / width
 	local top, bottom = source.top / height, (source.top + source.height) / height
-	local color = self:GroupColor()
 	self:Add({
 		pos = Corners(target),
 		uv = { left, top, left, bottom, right, top, right, bottom },
-		colors = { color, color, color, color },
+		colors = self:GroupColors(target),
 		image = image.id,
 	})
 end
 
 function Context:DrawImageAffine(image, rect, coords)
 	if rect.width <= 0 or rect.height <= 0 then return end
-	local uv = coords
-	if #coords < 8 then
-		local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
-		uv = { left, top, left, bottom, right, top, right, bottom }
-	end
-	local color = self:GroupColor()
-	self:Add({ pos = Corners(rect), uv = uv, colors = { color, color, color, color }, image = image.id, wrap = true })
+	self:Add({ pos = Corners(rect), uv = CornerUV(coords), colors = self:GroupColors(rect), image = image.id, wrap = true })
 end
 
 function Context:DrawPlaceholder(rect, alpha)
@@ -132,35 +183,10 @@ end
 
 -- Text
 
--- Grows a glyph's coverage by radius pixels, for OUTLINE and THICKOUTLINE.
-local function Dilate(glyph, radius)
-	local key = "outline" .. radius
-	if glyph[key] then return glyph[key] end
-	local ffi = require("ffi")
-	local width, height = glyph.width + radius * 2, glyph.height + radius * 2
-	local alpha = ffi.new("uint8_t[?]", math.max(width * height, 1))
-	for y = 0, height - 1 do
-		for x = 0, width - 1 do
-			local best = 0
-			for dy = -radius, radius do
-				local sy = y - radius + dy
-				if sy >= 0 and sy < glyph.height then
-					for dx = -radius, radius do
-						local sx = x - radius + dx
-						if sx >= 0 and sx < glyph.width and dx * dx + dy * dy <= radius * radius + radius then
-							local value = glyph.alpha[sy * glyph.width + sx]
-							if value > best then best = value end
-						end
-					end
-				end
-			end
-			alpha[y * width + x] = best
-		end
-	end
-	local outline = { width = width, height = height, alpha = alpha, left = glyph.left - radius, top = glyph.top + radius }
-	glyph[key] = outline
-	return outline
-end
+local Glyphs
+
+-- Stroke radius of OUTLINE and THICKOUTLINE, in UI units.
+local OUTLINE_RADIUS, THICK_OUTLINE_RADIUS = 0.75, 1.5
 
 function Context:GlyphQuad(bitmap, penX, baseline, color, alpha)
 	if bitmap.width == 0 or bitmap.height == 0 then return end
@@ -196,10 +222,14 @@ function Context:TextLayout(region, text, rect)
 		maxLines = text.maxLines,
 		spacing = text.spacing,
 		color = text.color or Paint.DEFAULT_TEXT_COLOR,
+		namedColor = self.adapter.NamedColor,
 		iconSize = function(icon, height) return self:IconSize(icon, height) end,
 	}), effective
 end
 
+-- Like the client, a font string draws in passes: its shadow at the shadow
+-- offset, then the outline, then the glyphs. Text stays inside its region's
+-- width (with room for the shadow and outline); the line limit cuts it below.
 function Context:DrawText(region, rect, alpha)
 	local text = self.adapter.Text(region)
 	if not text or text.text == nil or tostring(text.text) == "" then return end
@@ -208,41 +238,54 @@ function Context:DrawText(region, rect, alpha)
 		self:DrawPlaceholder(rect, alpha)
 		return
 	end
+	Glyphs = Glyphs or require("wowproof.glyphs")
 	local scale = self.scale
 	local flags = text.flags or ""
 	local outline = flags:find("OUTLINE", 1, true)
-		and math.max(1, math.floor(layout.scale * (flags:find("THICK", 1, true) and 1.2 or 0.6) + 0.5)) or nil
+		and layout.scale * (flags:find("THICK", 1, true) and THICK_OUTLINE_RADIUS or OUTLINE_RADIUS) or nil
+	local shadow = text.shadow
+	if shadow and shadow.x == 0 and shadow.y == 0 then shadow = nil end
+	local shadowX = shadow and math.floor(shadow.x * effective * scale + 0.5) / scale or 0
+	local shadowY = shadow and math.floor(-shadow.y * effective * scale + 0.5) / scale or 0
+	local pad = math.abs(shadowX) + (outline or 0) / scale + 1 / scale
+	self:PushClip({ left = rect.left - pad, top = rect.top - 1e6, width = rect.width + pad * 2, height = 2e6 })
+
 	local lineHeight, spacing = layout.lineHeight * effective, layout.spacing * effective
 	local block = layout.height * effective
 	local top = rect.top + (rect.height - block) / 2
 	if text.justifyV == "TOP" then top = rect.top elseif text.justifyV == "BOTTOM" then top = rect.top + rect.height - block end
 	local justify = text.justifyH or "CENTER"
-	for index, line in ipairs(layout.lines) do
-		local lineTop = top + (index - 1) * (lineHeight + spacing)
-		local baseline = math.floor((lineTop + layout.ascent * effective) * scale + 0.5) / scale
-		local width = line.width * effective
-		local left = rect.left
-		if justify == "CENTER" then left = rect.left + (rect.width - width) / 2 elseif justify == "RIGHT" then left = rect.left + rect.width - width end
-		local pen = math.floor(left * scale + 0.5)
-		for pass = outline and 1 or 2, 2 do
+	local passes = {}
+	if shadow then passes[#passes + 1] = { x = shadowX, y = shadowY, color = shadow.color, stroked = outline } end
+	if outline then passes[#passes + 1] = { x = 0, y = 0, color = BLACK, stroked = outline } end
+	passes[#passes + 1] = { x = 0, y = 0 }
+	for _, pass in ipairs(passes) do
+		for index, line in ipairs(layout.lines) do
+			local lineTop = top + (index - 1) * (lineHeight + spacing)
+			local baseline = math.floor((lineTop + layout.ascent * effective) * scale + 0.5) / scale + pass.y
+			local width = line.width * effective
+			local left = rect.left
+			if justify == "CENTER" then left = rect.left + (rect.width - width) / 2 elseif justify == "RIGHT" then left = rect.left + rect.width - width end
+			local pen = math.floor(left * scale + 0.5)
 			for _, placed in ipairs(line.items) do
-				local item, x = placed.item, (pen + placed.x) / scale
+				local item = placed.item
 				if item.icon then
-					if pass == 2 then
+					if not pass.color then
 						local iconWidth, iconHeight = item.width * effective, item.height * effective
 						local middle = lineTop + lineHeight / 2
 						self:PaintTexture(item.icon.texture, {
-							left = x + item.icon.x * effective, top = middle - iconHeight / 2 - item.icon.y * effective,
+							left = (pen + placed.x) / scale + item.icon.x * effective, top = middle - iconHeight / 2 - item.icon.y * effective,
 							width = iconWidth, height = iconHeight,
 						}, alpha)
 					end
 				else
-					local bitmap = pass == 1 and Dilate(item.glyph, outline) or item.glyph
-					self:GlyphQuad(bitmap, math.floor(pen + placed.x + 0.5) / scale, baseline, pass == 1 and BLACK or item.color, alpha)
+					local bitmap = pass.stroked and Glyphs.Stroked(layout.sized, item.glyph, pass.stroked) or item.glyph
+					self:GlyphQuad(bitmap, math.floor(pen + placed.x + 0.5) / scale + pass.x, baseline, pass.color or item.color, alpha)
 				end
 			end
 		end
 	end
+	self:PopClip()
 end
 
 function Context:Finish(view, width, height, background)
@@ -257,13 +300,25 @@ function Quads.Dump(scene)
 		for index, value in ipairs(values) do parts[index] = Paint.Number(value) end
 		return table.concat(parts, ",")
 	end
+	local function Masks(masks)
+		local parts = {}
+		for index, mask in ipairs(masks or {}) do
+			local rect = mask.rect
+			local image = mask.image and (mask.image:match("[^/]+$") or mask.image) or mask.shape
+			parts[index] = string.format(" mask=%s:%s", List({ rect.left, rect.top, rect.width, rect.height }), image)
+		end
+		return table.concat(parts)
+	end
 	for _, quad in ipairs(scene.quads) do
 		local colors = {}
 		for index, color in ipairs(quad.colors) do colors[index] = List(color) end
 		local image = type(quad.image) == "table" and "glyph" or quad.image or "-"
-		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s image=%s%s", List(quad.pos), List(quad.uv),
-			table.concat(colors, "/"), quad.blend or "BLEND", image:match("[^/]+$") or image,
-			quad.clip and (" clip=" .. List({ quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })) or "")
+		out[#out + 1] = string.format("pos=%s uv=%s colors=%s blend=%s%s image=%s%s%s", List(quad.pos), List(quad.uv),
+			table.concat(colors, "/"), quad.blend or "BLEND",
+			quad.desaturation and (" desaturation=" .. Paint.Number(quad.desaturation)) or "",
+			image:match("[^/]+$") or image,
+			quad.clip and (" clip=" .. List({ quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })) or "",
+			Masks(quad.masks))
 	end
 	return table.concat(out, "\n") .. "\n"
 end

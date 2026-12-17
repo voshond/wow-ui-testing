@@ -346,7 +346,37 @@ function Context:DrawTexture(region, rect, alpha)
 		if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
 		texture = copy
 	end
+	local masked = self:PushMasks(region)
 	self:PaintTexture(texture, rect, alpha)
+	if masked then self:PopMasks() end
+end
+
+-- The masks on a texture region, each { rect, image, coords, shape, alpha,
+-- wrapH, wrapV }, or nil for none. `image` and `coords` are nil for a mask
+-- without art; `shape` ("ellipse" for the client's round mask files, else
+-- "rect") is what it draws then.
+function Context:Masks(region)
+	local list = self.adapter.Masks and self.adapter.Masks(region)
+	if not list or #list == 0 then return nil end
+	local masks = {}
+	for _, mask in ipairs(list) do
+		local rect = self.layout:Rect(mask)
+		local texture = self.adapter.Texture(mask) or {}
+		if rect then
+			local image, coords
+			if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
+			masks[#masks + 1] = {
+				rect = rect,
+				image = image and image.width and image or nil,
+				coords = coords,
+				shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
+				alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
+				wrapH = texture.wrapH,
+				wrapV = texture.wrapV,
+			}
+		end
+	end
+	return #masks > 0 and masks or nil
 end
 
 -- Drawing primitives. Everything above them (paint order, clipping, texture
@@ -367,7 +397,8 @@ function Context:FillGradient(rect, from, to, vertical, alpha, blend)
 	self:Emit(string.format('<rect %s fill="url(#%s)"%s/>', RectAttributes(rect), id, BlendStyle(blend)))
 end
 
--- group = { alpha, tint, blend, desaturation } for the image pieces drawn until EndGroup.
+-- group = { alpha, tint, blend, desaturation, gradient = { from, to, vertical,
+-- rect } } for the image pieces drawn until EndGroup. SVG ignores the gradient.
 function Context:BeginGroup(group)
 	local filter = ""
 	local tint = group.tint
@@ -389,6 +420,14 @@ function Context:EndGroup()
 	self:Emit("</g>")
 end
 
+-- Masks apply to what a texture draws until PopMasks. The SVG backend draws
+-- no masks: PushMasks returns whether it pushed any.
+function Context:PushMasks()
+	return false
+end
+
+function Context:PopMasks() end
+
 function Context:PushClip(clip)
 	self:Emit(string.format('<g clip-path="url(#%s)">', self:ClipPath(clip)))
 end
@@ -397,22 +436,43 @@ function Context:PopClip()
 	self:Emit("</g>")
 end
 
+-- Greys a colour by its luma, like the client's desaturation. It is linear in
+-- the colour, so fills grey their corner colours.
+local function Grey(color, amount)
+	if amount <= 0 then return color end
+	local r, g, b = color[1] or 1, color[2] or 1, color[3] or 1
+	local luma = r * 0.299 + g * 0.587 + b * 0.114
+	return { r + (luma - r) * amount, g + (luma - g) * amount, b + (luma - b) * amount, color[4] }
+end
+Paint.Grey = Grey
+
+-- A backend that sets tintsGradients multiplies a file texture by its
+-- gradient, like the client; the others fill the gradient in its place.
 function Context:PaintTexture(texture, rect, alpha)
 	local blend = texture.blend
-	if texture.gradient then
-		local from, to = texture.gradient.from, texture.gradient.to
-		self:FillGradient(rect, from, to, texture.gradient.orientation == "VERTICAL", alpha, blend)
-		return
-	end
+	local desaturation = Clamp(texture.desaturation or 0)
+	local gradient = texture.gradient
+	local vertical = gradient ~= nil and gradient.orientation == "VERTICAL"
 	local solid = texture.color or (Scene.IsSolidFile(texture.file) and { 1, 1, 1, 1 })
-	if solid then
-		self:FillRect(rect, Multiply(solid, texture.vertexColor), alpha, blend)
+	local image, coords
+	if not solid and (not gradient or self.tintsGradients) then image, coords = self:TextureImage(texture) end
+	if gradient and not image then
+		local base = solid or { 1, 1, 1, 1 }
+		self:FillGradient(rect, Grey(Multiply(base, gradient.from), desaturation),
+			Grey(Multiply(base, gradient.to), desaturation), vertical, alpha, blend)
 		return
 	end
-	local image, coords = self:TextureImage(texture)
+	if solid then
+		self:FillRect(rect, Grey(Multiply(solid, texture.vertexColor), desaturation), alpha, blend)
+		return
+	end
 	if image and texture.fillCoords then coords = MapCoords(coords, texture.fillCoords) end
 	if image then
-		self:BeginGroup({ alpha = alpha, tint = texture.vertexColor, blend = blend })
+		self:BeginGroup({
+			alpha = alpha, tint = texture.vertexColor, blend = blend,
+			desaturation = desaturation > 0 and desaturation or nil,
+			gradient = gradient and { from = gradient.from, to = gradient.to, vertical = vertical, rect = rect },
+		})
 		if texture.slice and image.width then
 			self:DrawNineSlice(image, texture.slice, rect)
 		elseif NeedsAffine(coords) and image.width then
@@ -424,7 +484,7 @@ function Context:PaintTexture(texture, rect, alpha)
 		return
 	end
 	if texture.vertexColor and texture.file then
-		self:FillRect(rect, texture.vertexColor, alpha, blend)
+		self:FillRect(rect, Grey(texture.vertexColor, desaturation), alpha, blend)
 		return
 	end
 	if texture.file or texture.atlas then self:DrawPlaceholder(rect, alpha, texture.file or texture.atlas) end

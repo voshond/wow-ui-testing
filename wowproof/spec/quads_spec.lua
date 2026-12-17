@@ -66,6 +66,113 @@ describe("wowproof quads", function()
 		assert.same({ 191, 255, 128 }, { r, g, b })
 	end)
 
+	describe("shading", function()
+		local function Fill(color, fields)
+			fields = fields or {}
+			fields.color = color
+			return scene.Node("Texture", frame, { points = { { all = true } }, texture = fields })
+		end
+
+		local function Center(options)
+			local rgba, width = Rasterize.Render(Render(options), 1)
+			return { Pixel(rgba, width, 1, 1) }
+		end
+
+		it("adds ADD textures by their alpha", function()
+			Fill({ 0.5, 0.5, 0.5, 1 })
+			Fill({ 0.5, 0.5, 0.5, 0.5 }, { blend = "ADD" })
+			assert.same({ 191, 191, 191 }, Center())
+		end)
+
+		it("multiplies MOD textures into what is under them", function()
+			Fill({ 1, 0.5, 0.25, 1 })
+			Fill({ 0.5, 0.5, 0.5, 1 }, { blend = "MOD" })
+			assert.same({ 128, 64, 32 }, Center())
+		end)
+
+		it("draws ALPHAKEY textures opaque above the threshold and not at all below it", function()
+			local texture = Fill({ 1, 1, 1, 0.9 }, { blend = "ALPHAKEY" })
+			assert.same({ 255, 255, 255 }, Center())
+			texture.texture.color[4] = 0.75
+			assert.same({ 0, 0, 0 }, Center())
+			texture.texture.blend = nil
+			assert.same({ 191, 191, 191 }, Center())
+		end)
+
+		it("draws DISABLE textures opaque whatever their alpha", function()
+			Fill({ 1, 1, 1, 0.2 }, { blend = "DISABLE" })
+			assert.same({ 255, 255, 255 }, Center())
+		end)
+
+		it("greys a desaturated colour texture by luma", function()
+			local texture = Fill({ 1, 0, 0, 1 }, { desaturation = 1 })
+			assert.same({ 76, 76, 76 }, Center())
+			texture.texture.desaturation = 0.5
+			assert.same({ 166, 38, 38 }, Center())
+		end)
+
+		it("multiplies a colour texture by its gradient", function()
+			Fill({ 0.5, 0.5, 0.5, 1 }, { gradient = { orientation = "HORIZONTAL", from = { 1, 0, 0, 1 }, to = { 1, 0, 0, 1 } } })
+			assert.same({ 128, 0, 0 }, Center())
+		end)
+
+		local tool = require("wowproof.raster").ImageTool()
+		if tool then
+			local Raster = require("wowproof.raster")
+			local dir, png
+
+			before_each(function()
+				dir = io.popen("mktemp -d"):read("*l")
+				-- One texel, red at full and green at half.
+				png = Raster.RawToPng(string.char(255, 128, 0, 255), 1, 1, dir .. "/texel.png")
+			end)
+
+			after_each(function()
+				os.execute("rm -rf " .. Raster.Quote(dir))
+			end)
+
+			local function Image() return png, 1, 1 end
+
+			it("greys a desaturated file texture by luma", function()
+				scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Texel", desaturation = 1 } })
+				-- 0.299 * 1 + 0.587 * 128 / 255 = 0.5937
+				assert.same({ 151, 151, 151 }, Center({ image = Image }))
+			end)
+
+			it("multiplies a file texture by its gradient's corner colours", function()
+				local texture = scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Texel",
+					gradient = { orientation = "HORIZONTAL", from = { 0, 0, 0, 1 }, to = { 1, 1, 1, 1 } } } })
+				local result = Render({ image = Image })
+				assert.equals(1, #result.quads)
+				assert.equals(png, result.quads[1].image)
+				local rgba, width = Rasterize.Render(result, 1)
+				-- Pixel centres at 1/8 and 7/8 of the way: 255 * 0.125 and 128 * 0.875.
+				assert.same({ 32, 16, 0 }, { Pixel(rgba, width, 0, 0) })
+				assert.same({ 223, 112, 0 }, { Pixel(rgba, width, 3, 0) })
+				-- Vertical runs bottom to top: the top row at 3/4, the bottom row at 1/4.
+				texture.texture.gradient.orientation = "VERTICAL"
+				rgba, width = Rasterize.Render(Render({ image = Image }), 1)
+				assert.same({ 191, 96, 0 }, { Pixel(rgba, width, 0, 0) })
+				assert.same({ 64, 32, 0 }, { Pixel(rgba, width, 0, 1) })
+			end)
+
+			it("shares one gradient across nine-slice pieces", function()
+				frame.width = 8
+				local red = string.char(255, 0, 0, 255)
+				local strip = Raster.RawToPng(red:rep(3), 3, 1, dir .. "/strip.png")
+				scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Strip", slice = { 1, 0, 1, 0 },
+					gradient = { orientation = "HORIZONTAL", from = { 0, 0, 0, 1 }, to = { 1, 1, 1, 1 } } } })
+				local result = Render({ image = function() return strip, 3, 1 end })
+				assert.equals(3, #result.quads)
+				local rgba, width = Rasterize.Render(result, 1)
+				-- Each pixel takes the gradient at its place in the whole texture: 1/16, 7/16 and 15/16.
+				assert.equals(16, (Pixel(rgba, width, 0, 0)))
+				assert.equals(112, (Pixel(rgba, width, 3, 0)))
+				assert.equals(239, (Pixel(rgba, width, 7, 0)))
+			end)
+		end
+	end)
+
 	it("clips quads to their clip rect", function()
 		frame.clips = true
 		scene.adapter.ClipsChildren = function(node) return node.clips == true end
@@ -143,6 +250,87 @@ describe("wowproof quads", function()
 		end)
 	end)
 
+	describe("masks", function()
+		local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+		local BLACK = "CLAMPTOBLACKADDITIVE"
+		local icon
+
+		before_each(function()
+			frame.width, frame.height = 16, 16
+			icon = scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 1, 1, 1 } } })
+		end)
+
+		local function Mask(texture, fields)
+			local mask = scene.Node("MaskTexture", frame, fields or { points = { { all = true } } })
+			mask.texture = texture
+			icon.masks = icon.masks or {}
+			icon.masks[#icon.masks + 1] = mask
+			return mask
+		end
+
+		local function Lit(rgba, width, height)
+			local total = 0
+			for y = 0, height - 1 do
+				for x = 0, width - 1 do total = total + Pixel(rgba, width, x, y) end
+			end
+			return total / 255
+		end
+
+		it("draws a square texture under a circular mask round", function()
+			Mask({ file = CIRCLE, wrapH = BLACK, wrapV = BLACK })
+			local result = Render()
+			assert.is_not_nil(Quads.Dump(result):find(" mask=0,0,16,16:ellipse", 1, true))
+			local rgba, width, height = Rasterize.Render(result, 1)
+			assert.equals(0, (Pixel(rgba, width, 0, 0)))
+			assert.equals(0, (Pixel(rgba, width, 1, 1)))
+			assert.equals(0, (Pixel(rgba, width, 15, 15)))
+			assert.equals(255, (Pixel(rgba, width, 8, 8)))
+			assert.equals(255, (Pixel(rgba, width, 8, 1)))
+			-- Anti-aliased: the lit area is the disc's, pi * 8^2.
+			assert.is_true(math.abs(Lit(rgba, width, height) - math.pi * 64) < 2)
+		end)
+
+		it("hides the texture outside a smaller CLAMPTOBLACK mask's rect", function()
+			Mask({ file = "Interface\\Buttons\\WHITE8X8", wrapH = BLACK, wrapV = BLACK },
+				{ width = 8, height = 8, points = { { point = "TOPLEFT", x = 4, y = -4 } } })
+			local rgba, width, height = Rasterize.Render(Render(), 1)
+			assert.equals(0, (Pixel(rgba, width, 3, 8)))
+			assert.equals(255, (Pixel(rgba, width, 4, 4)))
+			assert.equals(255, (Pixel(rgba, width, 11, 11)))
+			assert.equals(0, (Pixel(rgba, width, 12, 8)))
+			assert.equals(64, Lit(rgba, width, height))
+		end)
+
+		it("stretches a CLAMP mask's edge beyond its rect", function()
+			Mask({ file = "Interface\\Buttons\\WHITE8X8" }, { width = 8, height = 8, points = { { point = "TOPLEFT", x = 4, y = -4 } } })
+			local rgba, width, height = Rasterize.Render(Render(), 1)
+			assert.equals(256, Lit(rgba, width, height))
+		end)
+
+		it("multiplies the masks of a texture", function()
+			Mask({ file = CIRCLE, wrapH = BLACK, wrapV = BLACK })
+			Mask({ color = { 1, 1, 1, 0.5 } })
+			local rgba, width = Rasterize.Render(Render(), 1)
+			assert.equals(128, (Pixel(rgba, width, 8, 8)))
+			assert.equals(0, (Pixel(rgba, width, 0, 0)))
+		end)
+
+		local tool = require("wowproof.raster").ImageTool()
+		if tool then
+			it("samples the alpha of the mask's own image", function()
+				local Raster = require("wowproof.raster")
+				local dir = io.popen("mktemp -d"):read("*l")
+				-- Opaque on the left half, clear on the right.
+				local png = Raster.RawToPng(string.char(255, 255, 255, 255, 255, 255, 255, 0), 2, 1, dir .. "/mask.png")
+				Mask({ file = "Interface\\Masks\\Half", wrapH = BLACK, wrapV = BLACK })
+				local rgba, width = Rasterize.Render(Render({ image = function() return png, 2, 1 end }), 1)
+				os.execute("rm -rf " .. Raster.Quote(dir))
+				assert.equals(255, (Pixel(rgba, width, 0, 8)))
+				assert.equals(0, (Pixel(rgba, width, 15, 8)))
+			end)
+		end
+	end)
+
 	local font = SystemFont()
 	if font then
 		it("measures text with the font's own advances and kerning", function()
@@ -163,6 +351,49 @@ describe("wowproof quads", function()
 			end
 			assert.equals(4, #result.quads)
 			assert.is_true(tops[3] > tops[1] + 5)
+		end)
+
+		it("draws the shadow first, at its offset in its colour", function()
+			frame.width, frame.height = 60, 40
+			local node = scene.Node("FontString", frame, { points = { { all = true } }, text = { text = "Ab", size = 10 } })
+			local plain = Render({ fontFile = function() return font end }).quads
+			node.text.shadow = { x = 1, y = -1, color = { 0.2, 0.2, 0.2, 0.5 } }
+			local shadowed = Render({ fontFile = function() return font end }).quads
+			assert.equals(2 * #plain, #shadowed)
+			for index, quad in ipairs(plain) do
+				local shadow, glyph = shadowed[index], shadowed[#plain + index]
+				assert.same(quad.pos, glyph.pos)
+				assert.equals(quad.pos[1] + 1, shadow.pos[1])
+				assert.equals(quad.pos[2] + 1, shadow.pos[2])
+				assert.same({ 0.2, 0.2, 0.2, 0.5 }, shadow.colors[1])
+			end
+		end)
+
+		it("strokes OUTLINE and THICKOUTLINE text under the glyphs", function()
+			frame.width, frame.height = 60, 40
+			local node = scene.Node("FontString", frame, { points = { { all = true } }, text = { text = "o", size = 20, flags = "OUTLINE" } })
+			local thin = Render({ fontFile = function() return font end }).quads
+			node.text.flags = "THICKOUTLINE"
+			local thick = Render({ fontFile = function() return font end }).quads
+			assert.equals(2, #thin)
+			assert.same({ 0, 0, 0, 1 }, thin[1].colors[1])
+			local function Width(quad) return quad.pos[5] - quad.pos[1] end
+			assert.is_true(Width(thin[1]) > Width(thin[2]))
+			assert.is_true(Width(thick[1]) > Width(thin[1]))
+			assert.same(thin[2].pos, thick[2].pos)
+		end)
+
+		it("ends a string too wide for its region in ..., inside the region", function()
+			frame.width, frame.height = 50, 20
+			scene.Node("FontString", frame, { points = { { all = true } },
+				text = { text = "The quick brown fox jumps over the lazy dog.", size = 10, wordWrap = false, justifyH = "LEFT" } })
+			local quads = Render({ fontFile = function() return font end }).quads
+			local dot = Glyphs.Glyph(Glyphs.Sized(font, 10), 46)
+			for index = #quads - 2, #quads do assert.equals(dot, quads[index].image) end
+			for _, quad in ipairs(quads) do
+				assert.is_true(quad.pos[5] <= 51)
+				assert.same({ -1, -1e6, 52, 2e6 }, { quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })
+			end
 		end)
 	end
 end)

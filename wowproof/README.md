@@ -46,9 +46,13 @@ Text is measured once, by `wowproof.text`: it lays out a font string with
 the real font's advances and kerning at the device pixel size it draws at
 (the font height times the snapshot scale times the region's effective
 scale), wraps it at its width, and stops at `SetMaxLines` and the region
-height. The layout gives the intrinsic size of font strings without a size
-(with LuaJIT), and the quad backend draws its glyphs at the layout's
-positions. wowmock's string getters read the same layout.
+height. A cut last line and a line wider than its region end in "...", as in
+the client; the measured width stays the text's. The layout gives the
+intrinsic size of font strings without a size (with LuaJIT), and the quad
+backend draws its glyphs at the layout's positions: the shadow first, at its
+offset and colour, then `OUTLINE` and `THICKOUTLINE` as FreeType strokes of
+0.75 and 1.5 UI units, then the glyphs, inside the region's width.
+wowmock's string getters read the same layout.
 
 Font paths resolve to `.ttf` files in this order: the file of the same name
 in `fonts.dirs`, then `fonts.source(path)` (default:
@@ -96,13 +100,15 @@ the adapter's job.
 | `Size(r)`, `Scale(r)` | width, height; own scale |
 | `Shown(r)`, `Alpha(r)`, `IgnoresParentAlpha(r)` | own shown state; own alpha; boolean |
 | `Strata(r)`, `Level(r)`, `Layer(r)` | strata or nil (inherited); frame level; draw layer and sublevel |
-| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, slice, texCoords }` (`atlas` only while the texture shows it; `texCoords` set after `SetAtlas` are file coordinates, as in the client) |
+| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` set after `SetAtlas` are file coordinates, as in the client; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures answer it too |
 | `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, fillStyle, rotatesTexture, color }`: `value` is the one to draw now (a `SetTimerDuration` bar's for the host clock's time); `fillStyle` is `STANDARD` (nil), `STANDARD_NO_RANGE_FILL`, `REVERSE` or `CENTER`; `rotatesTexture` runs a vertical bar's texture bottom to top |
-| `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV }` |
+| `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV, wordWrap, nonSpaceWrap, maxLines, spacing, shadow = { x, y, color } }` (`shadow` nil for none) |
 | `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect and texture crop from the bar value, over any texture coordinates of its own |
 | `ClipsChildren(r)` *(optional)* | whether the frame clips its children |
 | `Key(r)` *(optional)* | the key that holds `r` on its parent (`Background`), to name unnamed regions in the tree and debug overlay |
 | `Gaps(r)` *(optional)* | the names of calls on `r` the host recorded but did not implement, one per call |
+| `Masks(r)` *(optional)* | the mask textures added to texture `r` (`AddMaskTexture`), in the order they were added; an empty list or nil for none |
+| `NamedColor(name)` *(optional)* | `{ r, g, b, a }` for a `\|cnNAME:` colour code, or nil to keep the current colour |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
@@ -125,12 +131,22 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
     texture coordinates (crops, mirrors, rotations and tiling beyond 0–1, such as backdrop edges)
   - atlases, cropped to their sub-rectangle; later texture coordinates map into it
   - anything else as a dashed placeholder titled with its path or atlas name
+  - masks, on the quad backend only: each mask multiplies the texture's alpha by its own
+    image's alpha over the mask's rect. A mask whose image can't be loaded falls back to
+    an anti-aliased ellipse for the client's round mask files (`Scene.CIRCLE_MASK_FILES`)
+    and to its plain rect otherwise. Outside its rect a `CLAMPTOBLACK…` mask hides the
+    texture, a `REPEAT` mask repeats and any other mask stretches its edge
+  - blend modes and shading, on the quad backend only: `BLEND` draws over, `ADD` adds,
+    `MOD` multiplies, `ALPHAKEY` draws opaque where alpha is above 0.8 and nothing
+    elsewhere, and `DISABLE` draws opaque. A desaturated texture greys by luma
+    (0.299, 0.587, 0.114) at its `desaturation`. A gradient multiplies the texture by
+    its corner colours; the SVG backend fills the gradient in place of a file texture
 - **Models:** `PlayerModel` and the other model frames through `assets.models(info)`, which gets
   the adapter's `Model(r)` and returns a texture path (resolved through `assets.textures`),
   `{ file, texCoords }`, or `{ path, texCoords }` for a local image used as is. The image covers the frame (centre-cropped to its aspect) at the frame's
   alpha times the model alpha, desaturated by the model's desaturation. Without art it's a dashed
   placeholder titled `model: <unit>`; a cleared model draws nothing.
-- **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline and `|c` colour codes.
+- **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
 
 Rendering is deterministic: the same scene gives the same SVG.
 

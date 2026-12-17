@@ -108,7 +108,9 @@ Mock.Advance(2.5)
   proof draws with: `GetStringWidth`, `GetUnboundedStringWidth`,
   `GetWrappedWidth`, `GetStringHeight`, `GetNumLines` and `IsTruncated` come
   from the real font file, wrapped at the set width, `SetWordWrap`,
-  `SetNonSpaceWrap`, `SetMaxLines` and `SetSpacing`. `Fonts\` paths resolve
+  `SetNonSpaceWrap`, `SetMaxLines` and `SetSpacing`. `SetShadowOffset` and
+  `SetShadowColor` (and their getters) fall back to the font object's; the
+  `GameFont` set has the client's 1, -1 black shadow. `Fonts\` paths resolve
   to the client's own files through `wowproof.sources.game_fonts`, fetched
   once into `.proof-art/fonts-<build>/` (`WOWPROOF_FONTS_FETCH=0` keeps it to
   the cache). `Mock.fontFile = function(path) return "MyAddon/Fonts/Own.ttf" end`

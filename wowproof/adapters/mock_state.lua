@@ -206,8 +206,20 @@ return function(options)
 		return { left + column * width, left + (column + 1) * width, top + row * height, top + (row + 1) * height }
 	end
 
+	-- SetDesaturated and SetDesaturation set the same strength: the last call wins.
+	local function Desaturation(region)
+		local calls = rawget(region, "__calls") or {}
+		for index = #calls, 1, -1 do
+			local name, value = calls[index][1], Plain(calls[index][2])
+			if name == "SetDesaturated" then return value and 1 or 0 end
+			if name == "SetDesaturation" then return value end
+		end
+		return 0
+	end
+
 	function adapter.Texture(region)
 		local state = State(region)
+		local desaturation = Desaturation(region)
 		local gradient
 		if state.gradient then
 			gradient = { orientation = state.gradient[1], from = Color(state.gradient[2]), to = Color(state.gradient[3]) }
@@ -228,9 +240,21 @@ return function(options)
 			atlas = atlas,
 			gradient = gradient,
 			blend = state.blendMode,
+			desaturated = desaturation > 0,
+			desaturation = desaturation,
 			slice = state.sliceMargins,
 			texCoords = texCoords,
+			wrapH = state.wrapH,
+			wrapV = state.wrapV,
 		}
+	end
+
+	function adapter.Masks(region)
+		local masks = {}
+		for _, mask in ipairs(State(region).masks or {}) do
+			if type(mask) == "table" and rawget(mask, "__state") then masks[#masks + 1] = mask end
+		end
+		return masks
 	end
 
 	-- Enum.StatusBarFillStyle values, by the names Bar(r) gives.
@@ -290,6 +314,8 @@ return function(options)
 		local fontObject = FontObject(state.fontObject)
 		local inherited = fontObject and State(fontObject)
 		font = font or (inherited and inherited.font) or {}
+		local shadowOffset = state.shadowOffset or (inherited and inherited.shadowOffset)
+		local shadowColor = state.shadowColor or (inherited and inherited.shadowColor)
 		local justifyH = state.justifyH or (LastCall(region, "SetJustifyH") or {})[2]
 		local justifyV = state.justifyV or (LastCall(region, "SetJustifyV") or {})[2]
 		return {
@@ -304,7 +330,18 @@ return function(options)
 			nonSpaceWrap = state.nonSpaceWrap,
 			maxLines = Plain(state.maxLines),
 			spacing = Plain(state.spacing),
+			shadow = shadowOffset and {
+				x = Plain(shadowOffset[1]) or 0, y = Plain(shadowOffset[2]) or 0,
+				color = Color(shadowColor) or { 0, 0, 0, 1 },
+			} or nil,
 		}
+	end
+
+	-- A |cnNAME: colour code's colour: the global colour object NAME.
+	function adapter.NamedColor(name)
+		local color = globals[name]
+		if type(color) ~= "table" or type(color.r) ~= "number" then return nil end
+		return { color.r, color.g, color.b, color.a or 1 }
 	end
 
 	return adapter

@@ -1,9 +1,15 @@
 -- Software rasteriser for wowproof.quads scenes (LuaJIT ffi). It blends in
--- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies.
+-- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies,
+-- ALPHAKEY draws opaque where alpha passes its threshold and DISABLE draws
+-- opaque everywhere. A quad's masks multiply its alpha per pixel, and its
+-- desaturation greys its colour by luma before it blends.
 local ffi = require("ffi")
 local Raster = require("wowproof.raster")
 
 local floor, max, min = math.floor, math.max, math.min
+
+-- About 0.8 by WoWProgramming's SetBlendMode page; not measured in a client.
+local ALPHAKEY_THRESHOLD = 0.8
 
 local Rasterize = {}
 
@@ -77,6 +83,73 @@ local function Overlap(low, high, pixel)
 	return max(0, min(high, pixel + 1) - max(low, pixel))
 end
 
+local function UVCorners(uv)
+	return { { uv[1], uv[2] }, { uv[3], uv[4] }, { uv[5], uv[6] }, { uv[7], uv[8] } }
+end
+
+-- Masks: each multiplies a quad's alpha by its own alpha at every pixel,
+-- sampled over the mask's rect.
+
+-- Whether a wrap mode hides everything outside the mask's rect.
+local function Hides(wrap)
+	return type(wrap) == "string" and wrap:upper():find("^CLAMPTOBLACK") ~= nil
+end
+
+-- A position in the mask's rect (0 to 1) past its edge: REPEAT wraps it, any
+-- other mode clamps it. CLAMPTOBLACK masks hide those pixels through the
+-- quad's bounds instead, so their edge pixels keep their coverage.
+local function Edge(value, wrap)
+	if wrap == true or (type(wrap) == "string" and wrap:upper() == "REPEAT") then return value % 1 end
+	return min(max(value, 0), 1)
+end
+
+-- Coverage of the ellipse inscribed in texture space, anti-aliased over one
+-- device pixel; spanX and spanY are device pixels per unit of u and v.
+local function Ellipse(u, v, spanX, spanY)
+	local rx, ry = spanX / 2, spanY / 2
+	local x, y = (u - 0.5) * spanX, (v - 0.5) * spanY
+	local gx, gy = 2 * x / (rx * rx), 2 * y / (ry * ry)
+	local gradient = math.sqrt(gx * gx + gy * gy)
+	if gradient <= 0 then return 1 end
+	local distance = (x * x / (rx * rx) + y * y / (ry * ry) - 1) / gradient
+	return min(max(0.5 - distance, 0), 1)
+end
+
+-- A quad's masks in device pixels, with their images loaded.
+local function PixelMasks(masks, X, Y, scale)
+	local out = {}
+	for index, mask in ipairs(masks) do
+		local rect, uv = mask.rect, UVCorners(mask.uv)
+		local width, height = rect.width * scale, rect.height * scale
+		out[index] = {
+			x0 = X(rect.left), y0 = Y(rect.top), width = width, height = height,
+			image = type(mask.image) == "string" and Image(mask.image) or nil,
+			uv = uv,
+			shape = mask.shape,
+			alpha = mask.alpha or 1,
+			spanX = width / max(math.abs(uv[3][1] - uv[1][1]), 1e-9),
+			spanY = height / max(math.abs(uv[2][2] - uv[1][2]), 1e-9),
+			wrapH = mask.wrapH, wrapV = mask.wrapV,
+			hidesH = Hides(mask.wrapH), hidesV = Hides(mask.wrapV),
+		}
+	end
+	return out
+end
+
+local function MaskAlpha(mask, px, py)
+	if mask.width <= 0 or mask.height <= 0 then return 0 end
+	local s = Edge((px + 0.5 - mask.x0) / mask.width, mask.wrapH)
+	local t = Edge((py + 0.5 - mask.y0) / mask.height, mask.wrapV)
+	local u, v = Lerp4(mask.uv, s, t, 1), Lerp4(mask.uv, s, t, 2)
+	if mask.image then
+		local _, _, _, alpha = Sample(mask.image, u, v, false)
+		return mask.alpha * alpha
+	elseif mask.shape == "ellipse" then
+		return mask.alpha * Ellipse(u, v, mask.spanX, mask.spanY)
+	end
+	return mask.alpha
+end
+
 local function Paint(canvas, quad, view, scale)
 	local W, H, pixels = canvas.width, canvas.height, canvas.pixels
 	local pos = quad.pos
@@ -99,10 +172,15 @@ local function Paint(canvas, quad, view, scale)
 		cx0, cy0 = max(cx0, X(clip.left)), max(cy0, Y(clip.top))
 		cx1, cy1 = min(cx1, X(clip.left + clip.width)), min(cy1, Y(clip.top + clip.height))
 	end
+	local masks = quad.masks and PixelMasks(quad.masks, X, Y, scale)
+	for _, mask in ipairs(masks or {}) do
+		if mask.hidesH then cx0, cx1 = max(cx0, mask.x0), min(cx1, mask.x0 + mask.width) end
+		if mask.hidesV then cy0, cy1 = max(cy0, mask.y0), min(cy1, mask.y0 + mask.height) end
+	end
 	if cx1 <= cx0 or cy1 <= cy0 then return end
 	local width, height = x1 - x0, y1 - y0
 	local uv, colors = quad.uv, quad.colors
-	local uvCorners = { { uv[1], uv[2] }, { uv[3], uv[4] }, { uv[5], uv[6] }, { uv[7], uv[8] } }
+	local uvCorners = UVCorners(uv)
 	local flat = colors[1] == colors[2] and colors[1] == colors[3] and colors[1] == colors[4]
 	local blend = quad.blend or "BLEND"
 	local desaturation = quad.desaturation or 0
@@ -131,6 +209,17 @@ local function Paint(canvas, quad, view, scale)
 			if desaturation > 0 then
 				local gray = r * 0.299 + g * 0.587 + b * 0.114
 				r, g, b = r + (gray - r) * desaturation, g + (gray - g) * desaturation, b + (gray - b) * desaturation
+			end
+			if masks then
+				for _, mask in ipairs(masks) do
+					if a <= 0 then break end
+					a = a * MaskAlpha(mask, px, py)
+				end
+			end
+			if blend == "ALPHAKEY" then
+				a = a > ALPHAKEY_THRESHOLD and 1 or 0
+			elseif blend == "DISABLE" then
+				a = 1
 			end
 			a = a * coverage
 			if a > 0 then

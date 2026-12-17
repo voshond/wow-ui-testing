@@ -31,6 +31,7 @@ function FakeScene.New()
 		Texture = function(node) return node.texture end,
 		Bar = function(node) return node.bar end,
 		Text = function(node) return node.text end,
+		Masks = function(node) return node.masks end,
 	}
 
 	scene.screen = scene.Node("Frame", nil, { name = "Screen" })

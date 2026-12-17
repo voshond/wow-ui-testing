@@ -7,7 +7,7 @@ Scene.REQUIRED = {
 	"Texture", "Bar", "Text",
 }
 
-Scene.OPTIONAL = { "FillOf", "ClipsChildren", "Model", "Key", "Gaps", "Transform" }
+Scene.OPTIONAL = { "FillOf", "ClipsChildren", "Model", "Key", "Gaps", "Masks", "NamedColor", "Transform" }
 
 Scene.SOLID_FILES = {
 	["interface\\buttons\\white8x8"] = true,
@@ -17,6 +17,16 @@ Scene.SOLID_FILES = {
 
 function Scene.IsSolidFile(file)
 	return type(file) == "string" and Scene.SOLID_FILES[file:lower()] == true
+end
+
+-- The client's round mask files: without their art, a mask draws them as an ellipse.
+Scene.CIRCLE_MASK_FILES = {
+	["interface\\characterframe\\tempportraitalphamask"] = true,
+	["interface\\masks\\circlemaskscalable"] = true,
+}
+
+function Scene.IsCircleMaskFile(file)
+	return type(file) == "string" and Scene.CIRCLE_MASK_FILES[file:lower():gsub("/", "\\")] == true
 end
 
 Scene.REGION_TYPES ={ Texture = true, FontString = true, Line = true, MaskTexture = true }
