@@ -134,6 +134,8 @@ describe("Client API contract", function()
 			end
 		end
 		assert.same({ MinValue = 0, MaxValue = 2, NumValues = 3 }, Enum.LFGRoleMeta)
+		-- The Forever client's values, from Ketho's LuaEnum.lua dump.
+		assert.same({ Standard = 1, Plunderstorm = 2, WoWHack = 3 }, Enum.GameMode)
 	end)
 
 	it("installs the documented Constants tables", function()
