@@ -173,7 +173,8 @@ Mock.Advance(2.5)
   entry or popup is not there.
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
-  arguments, refused secrets and protected calls in combat raise errors.
+  arguments and refused secrets raise errors. Protected calls in combat are
+  dropped (see below).
   `Mock.API.UseSnapshot(path)` switches builds. Frame types without their
   own mock behaviour (`QuestPOIFrame`, `ItemButton`) are still held to their
   documented methods, and their calls are recorded in `__calls`. GameTooltip's engine methods
@@ -198,6 +199,19 @@ Mock.Advance(2.5)
   goes to `Mock.errors` with its traceback and to the handler the addon set
   with `seterrorhandler`, and the mock carries on, like the client.
   `geterrorhandler()` then returns `Mock.ReportError`, which does the same.
+- Combat protection works like the client's. A frame from a `Secure`
+  template is protected explicitly, and every frame that holds one is
+  protected too: `IsProtected()` returns `true, true` and `true, false`.
+  Anchors do not spread protection in the mock. In combat, a documented
+  protected method that addon code calls on a protected frame does nothing.
+  The call goes to `Mock.blockedCalls` as `{ addon, call, stack }`, and
+  `ADDON_ACTION_BLOCKED` fires with the addon and the call
+  (`"MyButton:SetPoint()"`). The addon is the innermost addon file on the Lua
+  stack, else the addon loaded last. Code in `Mock.RunUntainted` is not
+  blocked. Dropping is the default because the client drops the call and the
+  addon carries on, so a spec sees the state a player sees. Set
+  `Mock.raiseBlockedCalls = true` to raise an error instead, which stops a
+  spec at the first blocked call. `Mock.Install` resets both.
 - `Mock.CountCalls()` counts widget method calls from zero and returns
   `{ total, methods = { [name] = n }, widgets = { [widget] = n } }`.
   `Mock.CountedClock(msPerCall)` (default 0.003 ms) adds that cost to
@@ -520,6 +534,16 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Upgrading to v0.6.0
+
+v0.6.0 drops protected calls in combat like the client, instead of raising
+an error. A host's specs change this:
+
+- A spec that expects an error from a protected call in combat checks
+  `Mock.blockedCalls` instead, or sets `Mock.raiseBlockedCalls = true`.
+- The parent of a protected frame is protected too, so its protected methods
+  are dropped in combat as well. `IsProtected()` returns two values.
 
 ## Upgrading to v0.5.0
 

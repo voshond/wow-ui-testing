@@ -115,10 +115,13 @@ local ok, AddonFiles = pcall(require, "wowproof.sources.addon_files")
 
 function Loader.LoadToc(tocPath, addonName, ns)
 	ns = ns or {}
-	if ok then AddonFiles.Register(addonName, tocPath:match("^(.*)/[^/]+$") or ".") end
+	local dir = tocPath:match("^(.*)/[^/]+$") or "."
+	if ok then AddonFiles.Register(addonName, dir) end
+	-- Its files on the Lua stack blame it for blocked calls (Mock.blockedCalls).
+	Mock.addonDirs[#Mock.addonDirs + 1] = { name = addonName, dir = dir }
 	for _, file in ipairs(Loader.TocFiles(tocPath)) do LoadFile(file, addonName, ns) end
 	-- Like the client, the addon folder's Bindings.xml loads after its files.
-	local bindings = (tocPath:match("^(.*)/[^/]+$") or ".") .. "/Bindings.xml"
+	local bindings = dir .. "/Bindings.xml"
 	local handle = io.open(bindings)
 	if handle then
 		handle:close()

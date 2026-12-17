@@ -84,4 +84,64 @@ describe("wowmock API enforcement", function()
 		os.remove(file)
 		assert.is_not_nil(API.Function("UnitHealth"))
 	end)
+
+	describe("in combat", function()
+		local holder, button, blocked
+
+		before_each(function()
+			holder = CreateFrame("Frame", "CombatHolder", UIParent)
+			button = CreateFrame("Button", "CombatButton", holder, "SecureUnitButtonTemplate")
+			button:SetPoint("TOPLEFT")
+			blocked = {}
+			local listener = CreateFrame("Frame")
+			listener:RegisterEvent("ADDON_ACTION_BLOCKED")
+			listener:SetScript("OnEvent", function(_, _, addon, call) blocked[#blocked + 1] = { addon, call } end)
+			Mock.inCombat = true
+		end)
+
+		it("protects the parent of a protected frame implicitly", function()
+			assert.same({ true, true }, { button:IsProtected() })
+			assert.same({ true, false }, { holder:IsProtected() })
+			assert.same({ false, false }, { CreateFrame("Frame", nil, UIParent):IsProtected() })
+		end)
+
+		it("drops a protected call and blames the addon whose code made it", function()
+			local ns = Helpers.Loader.LoadToc("spec/fixtures/addon/CombatAddon/CombatAddon.toc", "CombatAddon")
+			Helpers.Loader.LoadToc("spec/fixtures/addon/StateAddon/StateAddon.toc", "StateAddon")
+			ns.Move(button)
+			assert.equals("TOPLEFT", (button:GetPoint(1)))
+			assert.same({ { "CombatAddon", "CombatButton:ClearAllPoints()" },
+				{ "CombatAddon", "CombatButton:SetPoint()" } }, blocked)
+		end)
+
+		it("drops calls on the implicitly protected parent, blaming the addon loaded last", function()
+			Helpers.Loader.LoadToc("spec/fixtures/addon/CombatAddon/CombatAddon.toc", "CombatAddon")
+			holder:Hide()
+			assert.is_true(holder:IsShown())
+			assert.same({ { "CombatAddon", "CombatHolder:Hide()" } }, blocked)
+			assert.equals("CombatHolder:Hide()", Mock.blockedCalls[1].call)
+			assert.equals("CombatAddon", Mock.blockedCalls[1].addon)
+			assert.is_not_nil(Mock.blockedCalls[1].stack:find("enforce_spec", 1, true))
+		end)
+
+		it("lets unprotected frames, secure code and calls out of combat through", function()
+			local free = CreateFrame("Frame", nil, UIParent)
+			free:Hide()
+			assert.is_false(free:IsShown())
+			Mock.RunUntainted(button.Hide, button)
+			assert.is_false(button:IsShown())
+			Mock.inCombat = false
+			holder:Hide()
+			assert.is_false(holder:IsShown())
+			assert.same({}, blocked)
+			assert.same({}, Mock.blockedCalls)
+		end)
+
+		it("raises instead with Mock.raiseBlockedCalls", function()
+			Mock.raiseBlockedCalls = true
+			assert.has_error(function() button:Hide() end, "Button:Hide is protected and blocked in combat")
+			assert.is_true(button:IsShown())
+			assert.same({}, blocked)
+		end)
+	end)
 end)

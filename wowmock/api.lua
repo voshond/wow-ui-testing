@@ -11,7 +11,7 @@ honest:
   - documented functions check their arguments like the client: required
     plain arguments, and the secret argument policy (addon code is tainted,
     so only "AllowedWhenTainted" accepts secrets)
-  - documented protected functions are blocked on protected objects in combat
+  - documented protected functions on protected objects are dropped in combat
 
 It cannot prove behaviour (what a function returns, layout, rendering); the
 contract spec checks the mock's declared secrets, enums and events.
