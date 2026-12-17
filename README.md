@@ -139,8 +139,9 @@ Mock.Advance(2.5)
   locked its highlight (`LockHighlight`), as in the client.
 - `GetEffectiveScale` multiplies the scales up the parent chain and stops at
   a region with `SetIgnoreParentScale(true)`. `SetAtlas(name, true)` takes
-  the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives
-  (`Mock.atlasInfo[name] = { width, height, tilesH, tilesV }`).
+  the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives. It
+  answers from the pinned atlas table (see Client data), case-insensitively;
+  `Mock.atlasInfo[name] = { width, height, tilesH, tilesV }` overrides an atlas.
 - Font strings measure their text with `wowproof.text`, the measurer the
   proof draws with: `GetStringWidth`, `GetUnboundedStringWidth`,
   `GetWrappedWidth`, `GetStringHeight`, `GetNumLines` and `IsTruncated` come
@@ -394,11 +395,21 @@ UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
   strings as globals and answers `C_UIColor.GetColors()` from the colours.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
-the lib only commits the atlases wowmock and its fixtures use. Hosts keep their
-own pinned subset, generated from the names their Lua uses:
+the lib only commits the atlases wowmock, its fixtures and the Blizzard addons
+the mock loads use (every NineSlice layout among them). Sizes are the ones the
+client reports: a member's override size, else its size on the UI's
+1024-wide canvas (`-2x` art is half its texel size). Hosts keep their own
+pinned subset, generated from the names their Lua and XML use, and add it in
+their spec setup so `C_Texture.GetAtlasInfo` knows those atlases too:
 
 ```sh
-python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' --output tests/proof/atlases.lua
+python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/proof/atlases.lua
+```
+
+```lua
+local ClientData = require("wowmock.clientdata")
+ClientData.Add("tests/proof/atlases.lua")
+assets.atlases = function(name) return select(2, ClientData.Atlas(name)) end
 ```
 
 The game has about 26k GlobalStrings (1.9 MB), so the lib's table keeps only
