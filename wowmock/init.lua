@@ -2940,6 +2940,8 @@ function Mock.Install()
 		IsPlaying = function() return false end,
 	}
 	_G.PlaySound = C_Sound.PlaySound
+	-- Blizzard's PortraitFrameMixin (TradeFrame, panels) calls it on every install.
+	_G.SetPortraitTexture = function(texture) texture.__state.texture = "portrait" end
 	Input.Install()
 	_G.geterrorhandler = function() return Mock.collectErrors and Mock.ReportError or error end
 	_G.INTERRUPTED = "Interrupted"
@@ -3242,7 +3244,6 @@ function Mock.InstallUI()
 	local function CatchAll(name) return NewObject(name) end
 
 	_G.ColorPickerFrame = CatchAll("ColorPickerFrame")
-	_G.SetPortraitTexture = function(texture) texture.__state.texture = "portrait" end
 	_G.GetRaidTargetIndex = function(unit) return Mock.raidTargets and Mock.raidTargets[unit] end
 	_G.UnitFrameUtil = {
 		GetUnitPvPIndicatorDisplayInfo = Mock.SecureDelegate(function(unit, checkMercenary)
