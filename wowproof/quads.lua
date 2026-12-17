@@ -146,8 +146,7 @@ end
 
 -- Each quad mask is { rect, image (a PNG path or nil), uv, shape, alpha,
 -- wrapH, wrapV }; wowproof.rasterize multiplies the quad's alpha by them.
-function Context:PushMasks(region)
-	local masks = self:Masks(region)
+function Context:PushMasks(masks)
 	if not masks then return false end
 	self:Quads()
 	local quadMasks = {}
