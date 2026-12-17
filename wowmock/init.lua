@@ -611,23 +611,64 @@ function Methods:SetStatusBarTexture(texture)
 	self.__state.texture = texture
 	return true
 end
+-- A bar with SetTimerDuration runs from 0 to the duration's length and shows
+-- the elapsed time, or the remaining time with StatusBarTimerDirection
+-- RemainingTime, at the mock clock's time. Returns nil without a timer.
+function Mock.TimerValues(bar)
+	local timer = bar.__state.timer
+	if not timer then return nil end
+	local duration = timer.duration and timer.duration.__state or {}
+	local function Plain(value)
+		if Mock.IsSecret(value) then return value.secretValue end
+		return value
+	end
+	local start, length = Plain(duration.start) or 0, Plain(duration.length) or 0
+	local elapsed = math.max(0, math.min(length, Mock.time - start))
+	if timer.direction == Enum.StatusBarTimerDirection.RemainingTime then return 0, length, length - elapsed end
+	return 0, length, elapsed
+end
+
 function Methods:SetMinMaxValues(min, max) self.__state.min, self.__state.max = min, max end
-function Methods:GetMinMaxValues() return self.__state.min, self.__state.max end
+function Methods:GetMinMaxValues()
+	local min, max = Mock.TimerValues(self)
+	if min then return min, max end
+	return self.__state.min, self.__state.max
+end
 function Methods:SetValue(value, interpolation)
 	self.__state.value = value
 	self.__state.interpolation = interpolation
+	self.__state.timer = nil
 end
-function Methods:GetValue() return self.__state.value end
+function Methods:GetValue()
+	local _, _, value = Mock.TimerValues(self)
+	if value then return value end
+	return self.__state.value
+end
 function Methods:SetStatusBarColor(r, g, b, a) self.__state.color = { r, g, b, a } end
 function Methods:SetOrientation(orientation) self.__state.orientation = orientation end
 function Methods:GetOrientation() return self.__state.orientation or "HORIZONTAL" end
 function Methods:SetReverseFill(reverse) self.__state.reverseFill = reverse end
+function Methods:GetReverseFill() return self.__state.reverseFill == true end
+function Methods:SetRotatesTexture(rotates) self.__state.rotatesTexture = rotates end
+function Methods:GetRotatesTexture() return self.__state.rotatesTexture == true end
+-- Takes Enum.StatusBarFillStyle or the older names ("CENTER").
+function Methods:SetFillStyle(style) self.__state.fillStyle = style end
+function Methods:GetFillStyle() return self.__state.fillStyle or Enum.StatusBarFillStyle.Standard end
 function Methods:SetTimerDuration(duration, interpolation, direction)
 	self.__state.timer = { duration = duration, interpolation = interpolation, direction = direction }
+end
+function Methods:GetTimerDuration()
+	return self.__state.timer and self.__state.timer.duration
 end
 
 function Methods:SetTimeFromStart(start, length)
 	self.__state.start, self.__state.length = start, length
+end
+function Methods:SetTimeFromEnd(finish, length)
+	self.__state.start, self.__state.length = finish - length, length
+end
+function Methods:SetTimeSpan(start, finish)
+	self.__state.start, self.__state.length = start, finish - start
 end
 
 -- Texture
@@ -2003,6 +2044,7 @@ function Mock.Install()
 	_G.Enum = {}
 	for _, name in ipairs({ "LFGRole", "CustomAuraButtonDispelTypeTextureStyle", "StatusBarInterpolation",
 		"UnitDamageAbsorbClampMode", "UnitMaximumHealthMode", "UnitIncomingHealClampMode", "StatusBarTimerDirection",
+		"StatusBarFillStyle",
 		"SecondsFormatterAbbreviation", "SecondsFormatterInterval", "SecondsFormatterRounding",
 		"SecondsFormatterIntervalWhitespace", "AddOnProfilerMetric", "PowerType", "CompressionMethod",
 		"CompressionLevel", "LuaCurveType", "PlayerSwingType", "RelativeContentDifficulty", "UITextureSliceMode",

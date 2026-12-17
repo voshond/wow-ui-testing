@@ -126,6 +126,17 @@ describe("wowproof paint", function()
 		assert.same({ left = 0, top = 0, width = 32, height = 16 }, Paint.SourceRect(nil, 32, 16))
 	end)
 
+	it("maps a status bar fill's crop through the coordinates its texture shows", function()
+		assert.same({ 0.5, 0.25, 0.5, 0.5, 0.625, 0.25, 0.625, 0.5 },
+			Paint.MapCoords({ 0.5, 0.75, 0.25, 0.5 }, { 0, 0, 0, 1, 0.5, 0, 0.5, 1 }))
+		assert.same({ 0, 0, 0, 1, 0.5, 0, 0.5, 1 }, Paint.MapCoords(nil, { 0, 0, 0, 1, 0.5, 0, 0.5, 1 }))
+		scene.adapter.FillOf = function(node) return node.fillOf end
+		local bar = scene.Node("StatusBar", frame, { points = { { all = true } }, bar = { min = 0, max = 4, value = 1 } })
+		local fill = scene.Node("Texture", bar, { texture = { file = "Own\\Glow.tga" } })
+		fill.fillOf = bar
+		assert.is_true(Has(Render(nil, { image = Image }), 'viewBox="0 0 8 32"'))
+	end)
+
 	it("draws atlases from their own sub-rectangle and maps later texture coordinates into it", function()
 		local rect = { left = 0.5, right = 0.75, top = 0.25, bottom = 0.5 }
 		local function Atlas(name)
