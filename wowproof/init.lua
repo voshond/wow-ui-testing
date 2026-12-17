@@ -22,6 +22,8 @@ function Proof.New(options)
 		png = options.png ~= false,
 		title = options.title or "UI proof",
 		settle = options.settle,
+		-- "svg" (rsvg-convert) or "quads" (wowproof.quads and wowproof.rasterize, LuaJIT only).
+		backend = options.backend or os.getenv("WOWPROOF_BACKEND") or "svg",
 		entries = {},
 		images = {},
 		atlases = {},
@@ -37,12 +39,12 @@ local function LoadImage(self, key, locate)
 		cached = false
 		if uri then
 			local width, height = Raster.PngSize(png)
-			cached = { uri = uri, width = width, height = height }
+			cached = { uri = uri, png = png, width = width, height = height }
 		end
 		self.images[key] = cached
 	end
 	if not cached then return nil end
-	return cached.uri, cached.width, cached.height
+	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height
 end
 
 function Proof:Image(file)
@@ -74,7 +76,7 @@ local function LoadAtlas(self, name)
 	local crop = Raster.Crop(png, rect, self.cacheDir)
 	local uri = crop and Raster.DataUri(crop)
 	if not uri then return false end
-	return { uri = uri, width = rect.width, height = rect.height,
+	return { uri = uri, png = crop, width = rect.width, height = rect.height,
 		rect = { left = info.left, right = info.right, top = info.top, bottom = info.bottom } }
 end
 
@@ -85,7 +87,7 @@ function Proof:Atlas(name)
 		self.atlases[name] = cached
 	end
 	if not cached then return nil end
-	return cached.uri, cached.width, cached.height, cached.rect
+	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height, cached.rect
 end
 
 function Proof:Font(file)
@@ -96,6 +98,40 @@ function Proof:Font(file)
 		if family then return family, weight end
 	end
 	return fonts.default, fonts.defaultWeight
+end
+
+local WEIGHT_NAMES = { [300] = "light", [400] = "regular", [500] = "medium", [700] = "bold" }
+
+local function FontFiles(dirs)
+	local files = {}
+	for _, dir in ipairs(dirs or {}) do
+		local pipe = io.popen("ls " .. Raster.Quote(dir) .. " 2>/dev/null")
+		for name in pipe:lines() do
+			if name:lower():match("%.[ot]tf$") then files[#files + 1] = dir .. "/" .. name end
+		end
+		pipe:close()
+	end
+	return files
+end
+
+-- The .ttf file for a font path: same file name in fonts.dirs, else the file
+-- whose name carries the family and weight the host maps it to.
+function Proof:FontFile(path)
+	local fonts = self.assets.fonts
+	if not fonts then return nil end
+	self.fontFiles = self.fontFiles or FontFiles(fonts.dirs)
+	local base = type(path) == "string" and path:match("([^\\/]+)$")
+	for _, file in ipairs(self.fontFiles) do
+		if base and file:match("([^/]+)$"):lower() == base:lower() then return file end
+	end
+	local family, weight = self:Font(path)
+	local wanted = family and family:gsub("%s+", ""):lower()
+	local weightName = WEIGHT_NAMES[weight or 400]
+	for _, file in ipairs(self.fontFiles) do
+		local name = file:match("([^/]+)$"):lower()
+		if wanted and name:find(wanted, 1, true) and name:find(weightName, 1, true) then return file end
+	end
+	return self.fontFiles[1]
 end
 
 local function FileName(name)
@@ -111,6 +147,9 @@ function Proof:Render(region, options)
 		layout = layout,
 		root = region,
 		pad = options.pad,
+		scale = options.scale or self.scale,
+		context = self.backend == "quads" and require("wowproof.quads").Context or nil,
+		fontFile = function(path) return self:FontFile(path) end,
 		debug = options.debug,
 		background = options.background,
 		image = function(file) return self:Image(file) end,
@@ -126,6 +165,15 @@ function Proof:Snapshot(region, name, options)
 	local svg, info = self:Render(region, options)
 	Raster.MakeDir(self.outDir)
 	local base = self.outDir .. "/" .. FileName(name)
+	if self.backend == "quads" then
+		local Quads, Rasterize = require("wowproof.quads"), require("wowproof.rasterize")
+		local entry = { name = name, svg = base .. ".quads.txt", width = info.width, height = info.height, regions = info.regions }
+		Raster.Write(entry.svg, Quads.Dump(svg))
+		entry.png = Rasterize.Png(svg, options.scale or self.scale, base .. ".png")
+		if not entry.png then error("wowproof: ImageMagick could not write " .. base .. ".png", 2) end
+		self.entries[#self.entries + 1] = entry
+		return entry
+	end
 	local entry = { name = name, svg = base .. ".svg", width = info.width, height = info.height, regions = info.regions }
 	Raster.Write(entry.svg, svg)
 	if self.png then

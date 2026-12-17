@@ -19,8 +19,9 @@ build bump happens once for every addon.
 
 ## Requirements
 
-- LuaJIT (the BLP decoder in `wowproof` uses its ffi); Lua 5.1 runs everything else
+- LuaJIT (the BLP decoder and the quad backend in `wowproof` use its ffi); Lua 5.1 runs everything else
 - `rsvg-convert` (librsvg) for PNG proof, ImageMagick for `.tga`/`.blp` textures
+- FreeType (`libfreetype.so.6`) for the quad backend; librsvg and ImageMagick already pull it in
 
 ## Running the specs
 
@@ -33,7 +34,7 @@ luajit wowtest/cli.lua --times          also time each spec file
 ```
 
 A run that selects no tests fails. Lua 5.1 works as well as LuaJIT, except for
-specs that load the BLP decoder.
+specs that load the BLP decoder or the quad backend.
 
 ## Configuring wowtest
 
