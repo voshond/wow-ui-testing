@@ -324,33 +324,69 @@ function Context:DrawTexture(region, rect, alpha)
 	self:PaintTexture(texture, rect, alpha)
 end
 
+-- Drawing primitives. Everything above them (paint order, clipping, texture
+-- coordinates, nine-slice, text layout) is shared; a backend overrides these.
+
+local function BlendStyle(blend)
+	return blend == "ADD" and ' style="mix-blend-mode:screen"' or ""
+end
+
+function Context:FillRect(rect, color, alpha, blend)
+	self:Emit(string.format('<rect %s %s%s/>', RectAttributes(rect), Fill(color, alpha), BlendStyle(blend)))
+end
+
+function Context:FillGradient(rect, from, to, vertical, alpha, blend)
+	local id = self:Define(string.format(GRADIENT,
+		"0", vertical and "1" or "0", vertical and "0" or "1", "0",
+		Rgb(from), Number(Clamp((from[4] or 1) * alpha)), Rgb(to), Number(Clamp((to[4] or 1) * alpha))))
+	self:Emit(string.format('<rect %s fill="url(#%s)"%s/>', RectAttributes(rect), id, BlendStyle(blend)))
+end
+
+-- group = { alpha, tint, blend, desaturation } for the image pieces drawn until EndGroup.
+function Context:BeginGroup(group)
+	local filter = ""
+	local tint = group.tint
+	if tint then
+		local id = self:Define(string.format(
+			'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="%s 0 0 0 0 0 %s 0 0 0 0 0 %s 0 0 0 0 0 %s 0"/></filter>',
+			Number(tint[1] or 1), Number(tint[2] or 1), Number(tint[3] or 1), Number(tint[4] or 1)))
+		filter = string.format(' filter="url(#%s)"', id)
+	elseif group.desaturation then
+		local id = self:Define(string.format(
+			'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="%s"/></filter>',
+			Number(1 - group.desaturation)))
+		filter = string.format(' filter="url(#%s)"', id)
+	end
+	self:Emit(string.format('<g opacity="%s"%s%s>', Number(Clamp(group.alpha)), filter, BlendStyle(group.blend)))
+end
+
+function Context:EndGroup()
+	self:Emit("</g>")
+end
+
+function Context:PushClip(clip)
+	self:Emit(string.format('<g clip-path="url(#%s)">', self:ClipPath(clip)))
+end
+
+function Context:PopClip()
+	self:Emit("</g>")
+end
+
 function Context:PaintTexture(texture, rect, alpha)
-	local blend = texture.blend == "ADD" and ' style="mix-blend-mode:screen"' or ""
+	local blend = texture.blend
 	if texture.gradient then
 		local from, to = texture.gradient.from, texture.gradient.to
-		local vertical = texture.gradient.orientation == "VERTICAL"
-		local id = self:Define(string.format(GRADIENT,
-			"0", vertical and "1" or "0", vertical and "0" or "1", "0",
-			Rgb(from), Number(Clamp((from[4] or 1) * alpha)), Rgb(to), Number(Clamp((to[4] or 1) * alpha))))
-		self:Emit(string.format('<rect %s fill="url(#%s)"%s/>', RectAttributes(rect), id, blend))
+		self:FillGradient(rect, from, to, texture.gradient.orientation == "VERTICAL", alpha, blend)
 		return
 	end
 	local solid = texture.color or (Scene.IsSolidFile(texture.file) and { 1, 1, 1, 1 })
 	if solid then
-		self:Emit(string.format('<rect %s %s%s/>', RectAttributes(rect), Fill(Multiply(solid, texture.vertexColor), alpha), blend))
+		self:FillRect(rect, Multiply(solid, texture.vertexColor), alpha, blend)
 		return
 	end
 	local image, coords = self:TextureImage(texture)
 	if image then
-		local filter = ""
-		local tint = texture.vertexColor
-		if tint then
-			local id = self:Define(string.format(
-				'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="%s 0 0 0 0 0 %s 0 0 0 0 0 %s 0 0 0 0 0 %s 0"/></filter>',
-				Number(tint[1] or 1), Number(tint[2] or 1), Number(tint[3] or 1), Number(tint[4] or 1)))
-			filter = string.format(' filter="url(#%s)"', id)
-		end
-		self:Emit(string.format('<g opacity="%s"%s%s>', Number(Clamp(alpha)), filter, blend))
+		self:BeginGroup({ alpha = alpha, tint = texture.vertexColor, blend = blend })
 		if texture.slice and image.width then
 			self:DrawNineSlice(image, texture.slice, rect)
 		elseif NeedsAffine(coords) and image.width then
@@ -358,11 +394,11 @@ function Context:PaintTexture(texture, rect, alpha)
 		else
 			self:DrawImagePiece(image, rect, SourceRect(coords, image.width or 1, image.height or 1))
 		end
-		self:Emit("</g>")
+		self:EndGroup()
 		return
 	end
 	if texture.vertexColor and texture.file then
-		self:Emit(string.format('<rect %s %s%s/>', RectAttributes(rect), Fill(texture.vertexColor, alpha), blend))
+		self:FillRect(rect, texture.vertexColor, alpha, blend)
 		return
 	end
 	if texture.file or texture.atlas then self:DrawPlaceholder(rect, alpha, texture.file or texture.atlas) end
@@ -412,17 +448,10 @@ function Context:DrawModel(region, rect, alpha)
 		self:DrawPlaceholder(rect, alpha, "model: " .. subject)
 		return
 	end
-	local filter = ""
 	local desaturation = Clamp(info.desaturation or 0)
-	if desaturation > 0 then
-		local id = self:Define(string.format(
-			'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="%s"/></filter>',
-			Number(1 - desaturation)))
-		filter = string.format(' filter="url(#%s)"', id)
-	end
-	self:Emit(string.format('<g opacity="%s"%s>', Number(alpha), filter))
+	self:BeginGroup({ alpha = alpha, desaturation = desaturation > 0 and desaturation or nil })
 	self:DrawImagePiece(image, rect, CoverRect(SourceRect(art.texCoords, image.width, image.height), rect))
-	self:Emit("</g>")
+	self:EndGroup()
 end
 
 function Context:DrawBar(region, alpha)
@@ -430,7 +459,7 @@ function Context:DrawBar(region, alpha)
 	local fill = bar and self.layout:FillRect(region)
 	if not fill or fill.width <= 0 or fill.height <= 0 then return end
 	local color = bar.color or DEFAULT_BAR_COLOR
-	self:Emit(string.format('<rect %s %s/>', RectAttributes(fill), Fill(color, alpha)))
+	self:FillRect(fill, color, alpha)
 end
 
 local ANCHORS = { LEFT = "start", CENTER = "middle", RIGHT = "end" }
@@ -651,6 +680,19 @@ function Context:DrawText(region, rect, alpha)
 	self:Emit(self:TextMarkup(x, y, style, ANCHORS[justify] or "middle", Spans(segments, alpha)))
 end
 
+function Context:Finish(view, width, height, background)
+	local out = {
+		string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="%s %s %s %s">',
+			width, height, Number(view.left), Number(view.top), Number(width), Number(height)),
+	}
+	if #self.defs > 0 then out[#out + 1] = "<defs>" .. table.concat(self.defs) .. "</defs>" end
+	out[#out + 1] = string.format('<rect x="%s" y="%s" width="%d" height="%d" fill="%s"/>',
+		Number(view.left), Number(view.top), width, height, background)
+	for _, markup in ipairs(self.body) do out[#out + 1] = markup end
+	out[#out + 1] = "</svg>\n"
+	return table.concat(out, "\n")
+end
+
 function Context:DrawOutline(region, rect)
 	self:Emit(string.format('<rect %s fill="none" stroke="#ff00ff" stroke-opacity="0.6" stroke-width="0.5"><title>%s</title></rect>',
 		RectAttributes(rect), Escape(self.adapter.Name(region) or self.adapter.Type(region))))
@@ -659,12 +701,14 @@ end
 function Paint.Render(options)
 	local adapter, layout, root = options.adapter, options.layout, options.root
 	local context = setmetatable({
+		scale = options.scale or 1,
 		adapter = adapter,
 		layout = layout,
 		root = root,
 		image = options.image or function() return nil end,
 		atlas = options.atlas or function() return nil end,
 		font = options.font or function() return nil end,
+		fontFile = options.fontFile or function() return nil end,
 		model = options.model or function() return nil end,
 		file = options.file or function() return nil end,
 		defs = {},
@@ -673,7 +717,7 @@ function Paint.Render(options)
 		clips = {},
 		clipIds = {},
 		nextId = 0,
-	}, Context)
+	}, options.context or Context)
 	local rootRect = layout:Rect(root)
 	if not rootRect then error("wowproof: the region has no resolvable position", 2) end
 	if not adapter.Shown(root) then error("wowproof: the region is hidden", 2) end
@@ -695,7 +739,7 @@ function Paint.Render(options)
 
 	for _, entry in ipairs(entries) do
 		local clipped = entry.clip and not Contains(entry.clip, entry.rect)
-		if clipped then context:Emit(string.format('<g clip-path="url(#%s)">', context:ClipPath(entry.clip))) end
+		if clipped then context:PushClip(entry.clip) end
 		local kind = adapter.Type(entry.region)
 		if kind == "Texture" then
 			context:DrawTexture(entry.region, entry.rect, entry.alpha)
@@ -706,7 +750,7 @@ function Paint.Render(options)
 		elseif not adapter.FillOf and not Scene.IsRegion(adapter, entry.region) then
 			context:DrawBar(entry.region, entry.alpha)
 		end
-		if clipped then context:Emit("</g>") end
+		if clipped then context:PopClip() end
 	end
 	if options.debug then
 		for _, entry in ipairs(entries) do context:DrawOutline(entry.region, entry.rect) end
@@ -716,16 +760,16 @@ function Paint.Render(options)
 	local view = Intersect(Union(bounds or rootRect, rootRect), layout.screen) or rootRect
 	view = { left = view.left - pad, top = view.top - pad, width = view.width + pad * 2, height = view.height + pad * 2 }
 	local width, height = math.ceil(view.width), math.ceil(view.height)
-	local out = {
-		string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="%s %s %s %s">',
-			width, height, Number(view.left), Number(view.top), Number(width), Number(height)),
-	}
-	if #context.defs > 0 then out[#out + 1] = "<defs>" .. table.concat(context.defs) .. "</defs>" end
-	out[#out + 1] = string.format('<rect x="%s" y="%s" width="%d" height="%d" fill="%s"/>',
-		Number(view.left), Number(view.top), width, height, options.background or "#14171c")
-	for _, markup in ipairs(context.body) do out[#out + 1] = markup end
-	out[#out + 1] = "</svg>\n"
-	return table.concat(out, "\n"), { width = width, height = height, regions = #entries }
+	return context:Finish(view, width, height, options.background or "#14171c"),
+		{ width = width, height = height, regions = #entries }
 end
+
+Paint.Context = Context
+Paint.Chunks = Chunks
+Paint.Multiply = Multiply
+Paint.Clamp = Clamp
+Paint.Intersect = Intersect
+Paint.DEFAULT_TEXT_COLOR = DEFAULT_TEXT_COLOR
+Paint.PLACEHOLDER_COLOR = PLACEHOLDER_COLOR
 
 return Paint
