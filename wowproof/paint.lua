@@ -99,6 +99,48 @@ function Context:Visible(region)
 	return true
 end
 
+-- Like the client, the HIGHLIGHT layer draws only while the mouse is over its
+-- frame (the adapter's Hovered). Without Hovered no frame is hovered.
+function Context:Lit(region)
+	if not Scene.IsRegion(self.adapter, region) or self.adapter.Layer(region) ~= "HIGHLIGHT" then return true end
+	local frame = self.adapter.Parent(region)
+	return frame ~= nil and self.adapter.Hovered ~= nil and self.adapter.Hovered(frame) == true
+end
+
+-- A UI unit value moved down to the device pixel at or before it.
+function Context:PixelFloor(value)
+	return math.floor(value * self.scale + 1e-6) / self.scale
+end
+
+local function PixelRound(value, scale)
+	return math.floor(value * scale + 0.5) / scale
+end
+
+-- Like the client, a texture's edges round to device pixels (the snapshot
+-- scale per UI unit), unless it opts out (SetSnapToPixelGrid(false)).
+function Context:Snap(region, rect)
+	if self.adapter.SnapsToPixelGrid and not self.adapter.SnapsToPixelGrid(region) then return rect end
+	local scale = self.scale
+	local left, top = PixelRound(rect.left, scale), PixelRound(rect.top, scale)
+	return {
+		left = left, top = top,
+		width = PixelRound(rect.left + rect.width, scale) - left,
+		height = PixelRound(rect.top + rect.height, scale) - top,
+	}
+end
+
+-- An edit box's text inside its text insets.
+function Context:DrawEditBox(region, rect, alpha)
+	local text = self.adapter.Text(region)
+	if not text then return end
+	local insets, scale = text.insets or {}, self.layout:Scale(region)
+	local left, right = (insets.left or 0) * scale, (insets.right or 0) * scale
+	local top, bottom = (insets.top or 0) * scale, (insets.bottom or 0) * scale
+	local inner = { left = rect.left + left, top = rect.top + top, width = rect.width - left - right, height = rect.height - top - bottom }
+	if inner.width <= 0 or inner.height <= 0 then return end
+	self:DrawText(region, inner, alpha, text)
+end
+
 function Context:EffectiveAlpha(region)
 	local alpha, node = 1, region
 	while node do
@@ -182,14 +224,14 @@ local GRADIENT = '<linearGradient id="{id}" x1="%s" y1="%s" x2="%s" y2="%s">'
 function Context:ImageDef(key, load)
 	local cached = self.images[key]
 	if cached ~= nil then return cached or nil end
-	local href, width, height, rect = load()
+	local href, width, height, rect, tiles = load()
 	if not href then
 		self.images[key] = false
 		return nil
 	end
 	local id = self:Define(string.format('<image id="{id}" width="%s" height="%s" preserveAspectRatio="none" href="%s"/>',
 		Number(width or 1), Number(height or 1), href))
-	local image = { id = id, width = width, height = height, rect = rect }
+	local image = { id = id, width = width, height = height, rect = rect, tiles = tiles }
 	self.images[key] = image
 	return image
 end
@@ -355,14 +397,49 @@ local function AffineTransform(rect, coords, width, height)
 end
 Paint.AffineTransform = AffineTransform
 
-local function SliceSpans(start, length, sourceLength, low, high)
-	local scale = math.min(1, length / math.max(low + high, 1))
-	local lowTarget, highTarget = low * scale, high * scale
-	return {
-		{ start, lowTarget, 0, low },
-		{ start + lowTarget, length - lowTarget - highTarget, low, sourceLength - low - high },
-		{ start + length - highTarget, highTarget, sourceLength - high, high },
-	}
+-- Like SetHorizTile and SetVertTile (and an atlas that tiles), the texture
+-- coordinates of a tiling texture: it repeats at one texel per UI unit of its
+-- region (texture.scale per texel on screen). Nil when it doesn't tile.
+local function TileCoords(texture, image, rect, coords)
+	local tileH, tileV = texture.tileH, texture.tileV
+	if tileH == nil then tileH = image.tiles and image.tiles.h end
+	if tileV == nil then tileV = image.tiles and image.tiles.v end
+	if not (tileH or tileV) then return nil end
+	local source = SourceRect(coords, 1, 1)
+	local left, top = source.left, source.top
+	local right, bottom = left + source.width, top + source.height
+	local texel = texture.scale or 1
+	if tileH then left, right = 0, rect.width / texel / image.width end
+	if tileV then top, bottom = 0, rect.height / texel / image.height end
+	return { left, right, top, bottom }
+end
+Paint.TileCoords = TileCoords
+
+-- Most pieces a tiled nine-slice span repeats into; past it, it stretches.
+local MAX_SLICE_TILES = 256
+
+-- One axis of a nine-slice: { start, length, sourceStart, sourceLength } for
+-- each piece. Margins are texels, `texel` UI units each; corners shrink to fit
+-- a short side. A tiled middle repeats at its own size, the last piece cut.
+local function SliceSpans(start, length, sourceLength, low, high, texel, tiled)
+	local lowTarget, highTarget = low * texel, high * texel
+	local fit = math.min(1, length / math.max(lowTarget + highTarget, 1e-9))
+	lowTarget, highTarget = lowTarget * fit, highTarget * fit
+	local middle, middleSource = length - lowTarget - highTarget, sourceLength - low - high
+	local spans = { { start, lowTarget, 0, low } }
+	local tile = middleSource * texel
+	if tiled and tile > 0 and middle / tile <= MAX_SLICE_TILES then
+		local offset = 0
+		while offset < middle - 1e-9 do
+			local piece = math.min(tile, middle - offset)
+			spans[#spans + 1] = { start + lowTarget + offset, piece, low, middleSource * piece / tile }
+			offset = offset + piece
+		end
+	else
+		spans[#spans + 1] = { start + lowTarget, middle, low, middleSource }
+	end
+	spans[#spans + 1] = { start + length - highTarget, highTarget, sourceLength - high, high }
+	return spans
 end
 
 function Context:DrawImageAffine(image, rect, coords)
@@ -377,9 +454,10 @@ function Context:DrawImageAffine(image, rect, coords)
 	self:Emit(string.format('<rect %s fill="url(#%s)"/>', RectAttributes(rect), id))
 end
 
-function Context:DrawNineSlice(image, slice, rect)
-	local columns = SliceSpans(rect.left, rect.width, image.width, slice[1] or 0, slice[3] or 0)
-	local rows = SliceSpans(rect.top, rect.height, image.height, slice[2] or 0, slice[4] or 0)
+function Context:DrawNineSlice(image, slice, rect, texel, tiled)
+	texel = texel or 1
+	local columns = SliceSpans(rect.left, rect.width, image.width, slice[1] or 0, slice[3] or 0, texel, tiled)
+	local rows = SliceSpans(rect.top, rect.height, image.height, slice[2] or 0, slice[4] or 0, texel, tiled)
 	for _, row in ipairs(rows) do
 		for _, column in ipairs(columns) do
 			self:DrawImagePiece(image,
@@ -404,18 +482,17 @@ function Context:DrawTexture(region, rect, alpha)
 		local left, top, right, bottom = rect.left, rect.top, rect.left + rect.width, rect.top + rect.height
 		corners = TurnCorners(corners or { left, top, left, bottom, right, top, right, bottom }, radians, x, y)
 	end
+	local copy = {}
+	for key, value in pairs(texture) do copy[key] = value end
+	-- The size of one texel in UI units, for nine-slice margins and tiling.
+	copy.scale = self.layout:Scale(region)
 	-- Like the client, an empty file path draws nothing (Titan's bar backdrop).
-	local empty = texture.file == ""
+	if copy.file == "" then copy.file = nil end
+	-- Like the client, a status bar sets its fill's texture coordinates
+	-- itself, over any SetTexCoord on the fill.
 	local bar = self.adapter.FillOf and self.adapter.FillOf(region)
-	if empty or bar then
-		local copy = {}
-		for key, value in pairs(texture) do copy[key] = value end
-		if empty then copy.file = nil end
-		-- Like the client, a status bar sets its fill's texture coordinates
-		-- itself, over any SetTexCoord on the fill.
-		if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
-		texture = copy
-	end
+	if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
+	texture = copy
 	local masked = self:PushMasks(region)
 	self:PaintTexture(texture, rect, alpha, corners)
 	if masked then self:PopMasks() end
@@ -577,7 +654,9 @@ function Context:PaintTexture(texture, rect, alpha, corners)
 		if corners then
 			if image.width then self:DrawImageQuad(image, corners, coords, not Repeats(texture)) end
 		elseif texture.slice and image.width then
-			self:DrawNineSlice(image, texture.slice, rect)
+			self:DrawNineSlice(image, texture.slice, rect, texture.scale, texture.sliceMode == "TILED")
+		elseif not rotated and image.width and TileCoords(texture, image, rect, coords) then
+			self:DrawImageAffine(image, rect, TileCoords(texture, image, rect, coords), false)
 		elseif (rotated or NeedsAffine(coords)) and image.width then
 			-- Coordinates past 0-1 tile (backdrop edges); a rotated texture
 			-- stretches its edge texels past what it shows, unless it repeats.
@@ -764,8 +843,8 @@ function Context:DrawInlineText(chunks, rect, y, justify, style, alpha)
 	end
 end
 
-function Context:DrawText(region, rect, alpha)
-	local text = self.adapter.Text(region)
+function Context:DrawText(region, rect, alpha, text)
+	text = text or self.adapter.Text(region)
 	if not text or text.text == nil or tostring(text.text) == "" then return end
 	local size = text.size or 12
 	local justify = text.justifyH or "CENTER"
@@ -860,7 +939,7 @@ function Paint.Render(options)
 		local rect = layout:Rect(region)
 		local clip = rect and context:Clip(region)
 		local shown = rect and (clip and Intersect(rect, clip) or (not clip and rect))
-		if shown and shown.width > 0 and shown.height > 0 and context:Visible(region) then
+		if shown and shown.width > 0 and shown.height > 0 and context:Visible(region) and context:Lit(region) then
 			local alpha = context:EffectiveAlpha(region)
 			if alpha > 0 then
 				entries[#entries + 1] = { region = region, rect = rect, clip = clip, alpha = alpha, key = context:SortKey(region) }
@@ -874,10 +953,14 @@ function Paint.Render(options)
 		local clipped = entry.clip and not Contains(entry.clip, entry.rect)
 		if clipped then context:PushClip(entry.clip) end
 		local kind = adapter.Type(entry.region)
-		if kind == "Texture" or kind == "Line" then
+		if kind == "Texture" then
+			context:DrawTexture(entry.region, context:Snap(entry.region, entry.rect), entry.alpha)
+		elseif kind == "Line" then
 			context:DrawTexture(entry.region, entry.rect, entry.alpha)
 		elseif kind == "FontString" then
 			context:DrawText(entry.region, entry.rect, entry.alpha)
+		elseif kind == "EditBox" then
+			context:DrawEditBox(entry.region, entry.rect, entry.alpha)
 		elseif Scene.IsModel(adapter, entry.region) then
 			context:DrawModel(entry.region, entry.rect, entry.alpha)
 		elseif kind == "Cooldown" then
@@ -893,7 +976,9 @@ function Paint.Render(options)
 
 	local pad = options.pad or 8
 	local view = Intersect(Union(bounds or rootRect, rootRect), layout.screen) or rootRect
-	view = { left = view.left - pad, top = view.top - pad, width = view.width + pad * 2, height = view.height + pad * 2 }
+	-- The view starts on a device pixel, so snapped edges fall between pixels.
+	local left, top = context:PixelFloor(view.left - pad), context:PixelFloor(view.top - pad)
+	view = { left = left, top = top, width = view.left + view.width + pad - left, height = view.top + view.height + pad - top }
 	local width, height = math.ceil(view.width), math.ceil(view.height)
 	return context:Finish(view, width, height, options.background or "#14171c"),
 		{ width = width, height = height, left = view.left, top = view.top, regions = #entries }

@@ -195,8 +195,8 @@ describe("wowproof quads", function()
 			fill.fillOf = bar
 		end)
 
-		local function FillQuad()
-			local quads = Render({ image = function() return "Bar.png", 64, 8 end }).quads
+		local function FillQuad(scale)
+			local quads = Render({ image = function() return "Bar.png", 64, 8 end, scale = scale }).quads
 			assert.equals(1, #quads)
 			return quads[1]
 		end
@@ -224,7 +224,8 @@ describe("wowproof quads", function()
 
 		it("grows the CENTER style from the middle", function()
 			bar.bar.fillStyle = "CENTER"
-			local quad = FillQuad()
+			-- At 2 device pixels per unit the half-unit edges stay where they are.
+			local quad = FillQuad(2)
 			Near({ 32.5, 0, 32.5, 10, 67.5, 0, 67.5, 10 }, quad.pos)
 			Near({ 0.325, 0, 0.325, 1, 0.675, 0, 0.675, 1 }, quad.uv)
 		end)

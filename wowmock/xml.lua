@@ -193,7 +193,7 @@ local CreateAnimations
 
 -- A Texture or FontString element on `frame`. A FontString without inherits
 -- takes `font` (a button's NormalFont style for its ButtonText).
-local function CreateRegion(frame, element, kind, layer, font, path)
+local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
 	local attributes = element.attributes
 	local name = ResolveName(attributes.name, frame)
 	local region
@@ -207,9 +207,9 @@ local function CreateRegion(frame, element, kind, layer, font, path)
 		if attributes.justifyV then region:SetJustifyV(attributes.justifyV) end
 		if Child(element, "Color") then region:SetTextColor(Color(element)) end
 	elseif kind == "Line" then
-		region = frame:CreateLine(name, layer)
+		region = frame:CreateLine(name, layer, nil, sublevel)
 	else
-		region = frame:CreateTexture(name, layer)
+		region = frame:CreateTexture(name, layer, nil, sublevel)
 		if attributes.file then region:SetTexture(attributes.file) end
 		if attributes.atlas then region:SetAtlas(attributes.atlas, True(attributes.useAtlasSize)) end
 		if attributes.alphaMode then region:SetBlendMode(attributes.alphaMode) end
@@ -348,7 +348,8 @@ local function BuildFrame(frame, element, path)
 	for _, layer in ipairs(layers and layers.children or {}) do
 		for _, region in ipairs(layer.children) do
 			if region.tag == "Texture" or region.tag == "FontString" or region.tag == "Line" then
-				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK", nil, path)
+				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK",
+					tonumber(layer.attributes.textureSubLevel), nil, path)
 			end
 		end
 	end
@@ -358,7 +359,7 @@ local function BuildFrame(frame, element, path)
 		local setter = SLOTS[child.tag]
 		if setter then
 			local kind = child.tag == "ButtonText" and "FontString" or "Texture"
-			local region = CreateRegion(frame, child, kind, SLOT_LAYERS[child.tag] or "ARTWORK", frame.__state.normalFont, path)
+			local region = CreateRegion(frame, child, kind, SLOT_LAYERS[child.tag] or "ARTWORK", nil, frame.__state.normalFont, path)
 			frame[setter](frame, region)
 		end
 	end

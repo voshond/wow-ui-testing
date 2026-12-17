@@ -245,6 +245,32 @@ function Methods:SetMouseMotionEnabled(enabled)
 	self.__state.mouseMotionEnabled = enabled
 	self.__calls[#self.__calls + 1] = { "SetMouseMotionEnabled", enabled }
 end
+-- Like the client, EnableMouse turns clicks and motion on or off together,
+-- and the frame takes the mouse while either is on.
+function Methods:EnableMouse(enabled)
+	self.__state.mouseClickEnabled, self.__state.mouseMotionEnabled = enabled == true, enabled == true
+end
+function Methods:EnableMouseMotion(enabled) self.__state.mouseMotionEnabled = enabled == true end
+function Methods:IsMouseClickEnabled() return self.__state.mouseClickEnabled == true end
+function Methods:IsMouseMotionEnabled() return self.__state.mouseMotionEnabled == true end
+function Methods:IsMouseEnabled() return self.__state.mouseClickEnabled == true or self.__state.mouseMotionEnabled == true end
+function Methods:EnableMouseWheel(enabled) self.__state.mouseWheelEnabled = enabled == true end
+function Methods:IsMouseWheelEnabled() return self.__state.mouseWheelEnabled == true end
+-- Test helper: puts the mouse over a frame (or takes it away), running
+-- OnEnter or OnLeave when that changes. Its HIGHLIGHT layer draws while it is
+-- hovered, as in the client.
+function Mock.SetHovered(frame, hovered)
+	hovered = hovered ~= false
+	if (frame.__state.hovered == true) == hovered then return end
+	frame.__state.hovered = hovered
+	frame:RunScript(hovered and "OnEnter" or "OnLeave", true)
+end
+function Methods:IsMouseOver() return self.__state.hovered == true end
+-- Textures snap their edges to device pixels unless SetSnapToPixelGrid(false).
+function Methods:SetSnapToPixelGrid(snap) self.__state.snapToPixelGrid = snap == true end
+function Methods:IsSnappingToPixelGrid() return self.__state.snapToPixelGrid ~= false end
+function Methods:SetTexelSnappingBias(bias) self.__state.texelSnappingBias = bias end
+function Methods:GetTexelSnappingBias() return self.__state.texelSnappingBias or 0 end
 -- A texture turns its texture coordinates counterclockwise around the point
 -- ({ x, y } fractions of what it shows, its centre when nil).
 function Methods:SetRotation(radians, normalizedRotationPoint)
@@ -382,15 +408,19 @@ function Methods:GetWidth() return self.__state.width end
 function Methods:GetHeight() return self.__state.height end
 function Methods:SetScale(scale) self.__state.scale = scale end
 function Methods:GetScale() return self.__state.scale or 1 end
--- Like the client: the own scale times every parent's.
+-- Like the client: the own scale times every parent's, up to a region that
+-- ignores its parent's scale.
 function Methods:GetEffectiveScale()
 	local scale, node = 1, self
 	while type(node) == "table" and rawget(node, "__state") do
 		scale = scale * (node.__state.scale or 1)
+		if node.__state.ignoreParentScale then break end
 		node = node.__state.parent
 	end
 	return scale
 end
+function Methods:SetIgnoreParentScale(ignore) self.__state.ignoreParentScale = ignore == true end
+function Methods:IsIgnoringParentScale() return self.__state.ignoreParentScale == true end
 
 -- Like the client, anchors accept a region's global name for the relative region.
 local function Relative(relativeTo)
@@ -618,9 +648,9 @@ function Methods:SetAlphaFromBoolean(value, ifTrue, ifFalse)
 	self:SetAlpha(alpha)
 end
 
-function Methods:CreateTexture(name, layer)
+function Methods:CreateTexture(name, layer, template, sublevel)
 	local t = NewObject("Texture", self, name)
-	t.__state.layer = layer
+	t.__state.layer, t.__state.sublevel = layer, sublevel
 	return t
 end
 function Methods:CreateMaskTexture(name, layer, template, sublevel)
@@ -628,9 +658,9 @@ function Methods:CreateMaskTexture(name, layer, template, sublevel)
 	mask.__state.layer, mask.__state.sublevel = layer, sublevel
 	return mask
 end
-function Methods:CreateLine(name, layer)
+function Methods:CreateLine(name, layer, template, sublevel)
 	local line = NewObject("Line", self, name)
-	line.__state.layer = layer
+	line.__state.layer, line.__state.sublevel = layer, sublevel
 	return line
 end
 function Methods:CreateFontString(name, layer, inherits)
@@ -783,15 +813,23 @@ end
 function Methods:SetColorTexture(r, g, b, a) self.__state.colorTexture = { r, g, b, a } end
 -- Like the client, the texture then reports the atlas's file and drops
 -- earlier texture coordinates: the atlas brings its own sub-rectangle.
+-- With useAtlasSize it takes the atlas's size, and it tiles where the atlas
+-- does. An atlas C_Texture.GetAtlasInfo doesn't know changes neither.
 function Methods:SetAtlas(atlas, useAtlasSize)
 	Record(self, "SetAtlas", atlas, useAtlasSize)
 	self.__state.atlas = atlas
 	self.__state.texture = "atlas:" .. tostring(atlas)
 	self.__state.texCoords = nil
-	-- Like the client, useAtlasSize sizes the texture to a known atlas.
-	local info = useAtlasSize and C_Texture.GetAtlasInfo(atlas)
-	if info then self:SetSize(info.width, info.height) end
+	local info = type(atlas) == "string" and C_Texture.GetAtlasInfo(atlas)
+	if not info then return end
+	self.__state.horizTile, self.__state.vertTile = info.tilesHorizontally, info.tilesVertically
+	if useAtlasSize then Methods.SetSize(self, info.width, info.height) end
 end
+-- A tiling texture repeats at its own size: one texel per unit of the region.
+function Methods:SetHorizTile(tile) self.__state.horizTile = tile == true end
+function Methods:GetHorizTile() return self.__state.horizTile == true end
+function Methods:SetVertTile(tile) self.__state.vertTile = tile == true end
+function Methods:GetVertTile() return self.__state.vertTile == true end
 
 -- FontString
 function Methods:GetFont()
@@ -1024,9 +1062,28 @@ function Methods:GetHorizontalScroll() return self.__state.horizontalScroll or 0
 function Methods:GetThumbTexture()
 	if not self.__state.thumb then
 		self.__state.thumb = NewObject("Texture", self)
+		self.__state.thumb.__state.layer = "ARTWORK"
 	end
 	return self.__state.thumb
 end
+-- A texture object becomes the thumb; a file or atlas path fills the
+-- slider's own thumb texture. The thumb sits at the value along the slider.
+function Methods:SetThumbTexture(asset)
+	if type(asset) == "table" then
+		self.__state.thumb = asset
+		return
+	end
+	Methods.GetThumbTexture(self):SetTexture(asset)
+end
+
+-- EditBox: the text draws inside the insets (left, right, top, bottom).
+function Methods:SetTextInsets(left, right, top, bottom) self.__state.textInsets = { left, right, top, bottom } end
+function Methods:GetTextInsets()
+	local insets = self.__state.textInsets or { 0, 0, 0, 0 }
+	return insets[1], insets[2], insets[3], insets[4]
+end
+function Methods:SetMultiLine(multiLine) self.__state.multiLine = multiLine == true end
+function Methods:IsMultiLine() return self.__state.multiLine == true end
 
 -- DropdownButton (Blizzard menu system): GenerateMenu runs the generator
 function Methods:GetScrollPercentage() return self.__state.scrollPercentage or 0 end
@@ -2181,7 +2238,7 @@ function Mock.Install()
 				rawSize = { x = info.width, y = info.height },
 				leftTexCoord = rect[1], rightTexCoord = rect[2],
 				topTexCoord = rect[3], bottomTexCoord = rect[4],
-				tilesHorizontally = false, tilesVertically = false }
+				tilesHorizontally = info.tilesH == true, tilesVertically = info.tilesV == true }
 		end,
 	}
 	local defaultAuraCurve = NewCurve(false)

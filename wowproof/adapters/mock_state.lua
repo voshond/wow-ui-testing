@@ -83,9 +83,44 @@ return function(options)
 
 	adapter.Order = Order
 
+	-- Like the client, a scroll frame always clips its scroll child.
 	function adapter.ClipsChildren(region)
+		if adapter.Type(region) == "ScrollFrame" then return true end
 		local call = LastCall(region, "SetClipsChildren")
 		return State(region).clipsChildren == true or (call ~= nil and call[2] == true)
+	end
+
+	-- The slider whose thumb texture `region` is, or nil.
+	function adapter.ThumbOf(region)
+		local parent = adapter.Parent(region)
+		if parent and adapter.Type(parent) == "Slider" and State(parent).thumb == region then return parent end
+		return nil
+	end
+
+	-- Like the client, a slider is vertical until SetOrientation.
+	function adapter.Slider(region)
+		if adapter.Type(region) ~= "Slider" then return nil end
+		local state = State(region)
+		return {
+			min = Plain(state.min) or 0,
+			max = Plain(state.max) or 0,
+			value = Plain(state.value) or 0,
+			orientation = state.orientation or "VERTICAL",
+		}
+	end
+
+	-- The mouse is over the frame (Mock.SetHovered), or a button locked its highlight.
+	function adapter.Hovered(region)
+		local state = State(region)
+		return state.hovered == true or state.highlightLocked == true
+	end
+
+	function adapter.SnapsToPixelGrid(region)
+		return State(region).snapToPixelGrid ~= false
+	end
+
+	function adapter.IgnoresParentScale(region)
+		return State(region).ignoreParentScale == true
 	end
 
 	function adapter.FillOf(region)
@@ -229,6 +264,9 @@ return function(options)
 		return 0
 	end
 
+	-- Enum.UITextureSliceMode values, by the names Texture(r) gives.
+	local SLICE_MODES = { [0] = "STRETCHED", [1] = "TILED" }
+
 	function adapter.Texture(region)
 		local state = State(region)
 		local desaturation = Desaturation(region)
@@ -255,6 +293,9 @@ return function(options)
 			desaturated = desaturation > 0,
 			desaturation = desaturation,
 			slice = state.sliceMargins,
+			sliceMode = SLICE_MODES[Plain(state.sliceMode)] or Plain(state.sliceMode),
+			tileH = state.horizTile,
+			tileV = state.vertTile,
 			texCoords = texCoords,
 			rotation = Plain(state.rotation),
 			rotationPoint = Point(state.rotationPoint),
@@ -337,8 +378,23 @@ return function(options)
 		return nil
 	end
 
+	-- An edit box's text, like a font string's: left-justified, one line
+	-- centred or several from the top, inside its text insets.
+	local function EditBoxText(region, text)
+		local state = State(region)
+		local insets = state.textInsets or {}
+		local multiLine = state.multiLine == true
+		text.justifyH = text.justifyH or "LEFT"
+		text.justifyV = text.justifyV or (multiLine and "TOP" or "MIDDLE")
+		text.wordWrap = multiLine
+		text.insets = { left = Plain(insets[1]) or 0, right = Plain(insets[2]) or 0,
+			top = Plain(insets[3]) or 0, bottom = Plain(insets[4]) or 0 }
+		return text
+	end
+
 	function adapter.Text(region)
-		if adapter.Type(region) ~= "FontString" then return nil end
+		local kind = adapter.Type(region)
+		if kind ~= "FontString" and kind ~= "EditBox" then return nil end
 		local state = State(region)
 		local font = state.font
 		local fontObject = FontObject(state.fontObject)
@@ -348,7 +404,7 @@ return function(options)
 		local shadowColor = state.shadowColor or (inherited and inherited.shadowColor)
 		local justifyH = state.justifyH or (LastCall(region, "SetJustifyH") or {})[2]
 		local justifyV = state.justifyV or (LastCall(region, "SetJustifyV") or {})[2]
-		return {
+		local text = {
 			text = Plain(state.text),
 			font = font[1],
 			size = Plain(font[2]) or 12,
@@ -365,6 +421,8 @@ return function(options)
 				color = Color(shadowColor) or { 0, 0, 0, 1 },
 			} or nil,
 		}
+		if kind == "EditBox" then return EditBoxText(region, text) end
+		return text
 	end
 
 	-- A cooldown at the clock's time, or the time it paused at. The swipe draws
@@ -391,6 +449,25 @@ return function(options)
 			hideCountdownNumbers = Plain(state.hideCountdownNumbers) == true,
 			countdownFont = font and font[1] and { font[1], Plain(font[2]) or 12, font[3] } or nil,
 		}
+	end
+
+	-- Like the client's OnSizeChanged: every backdrop (Blizzard's
+	-- BackdropTemplateMixin) sets its texture coordinates again for the size
+	-- the layout gives its frame, so the edges repeat as they do in game.
+	function adapter.Settle(layout)
+		local mixin = globals.BackdropTemplateMixin
+		for _, frame in ipairs(objects()) do
+			local rect = State(frame) and rawget(frame, "backdropInfo") and layout:StaticRect(frame)
+			local setup = rect and (rawget(frame, "SetupTextureCoordinates") or (mixin and mixin.SetupTextureCoordinates))
+			if setup then
+				local scale = layout:Scale(frame)
+				local width, height = rect.width / scale, rect.height / scale
+				setup(setmetatable({
+					GetWidth = function() return width end,
+					GetHeight = function() return height end,
+				}, { __index = frame }))
+			end
+		end
 	end
 
 	-- A |cnNAME: colour code's colour: the global colour object NAME.

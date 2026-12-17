@@ -133,6 +133,14 @@ Mock.Advance(2.5)
   scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
+- `Mock.SetHovered(frame[, hovered])` puts the mouse over a frame (or takes it
+  away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
+  draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
+  locked its highlight (`LockHighlight`), as in the client.
+- `GetEffectiveScale` multiplies the scales up the parent chain and stops at
+  a region with `SetIgnoreParentScale(true)`. `SetAtlas(name, true)` takes
+  the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives
+  (`Mock.atlasInfo[name] = { width, height, tilesH, tilesV }`).
 - Font strings measure their text with `wowproof.text`, the measurer the
   proof draws with: `GetStringWidth`, `GetUnboundedStringWidth`,
   `GetWrappedWidth`, `GetStringHeight`, `GetNumLines` and `IsTruncated` come
