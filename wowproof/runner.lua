@@ -18,6 +18,30 @@ local function Merge(base, overrides)
 	return merged
 end
 
+-- A proof section's setup file returns the proof, a function that builds it,
+-- or a table with a Proof() function (the usual setup module). Errors when
+-- the file gives none of them.
+function Runner.LoadProof(file)
+	local value = dofile(file)
+	if type(value) == "function" then value = value() end
+	if type(value) == "table" and type(value.Proof) == "function" then value = value.Proof() end
+	if type(value) ~= "table" or type(value.Snapshot) ~= "function" then
+		error(file .. " must return a wowproof instance, a function that builds one, or a table with Proof()", 0)
+	end
+	return value
+end
+
+-- The scenarios of a proof section's scenario files, in order.
+function Runner.LoadScenarios(files)
+	local scenarios = {}
+	for _, file in ipairs(files) do
+		local list = dofile(file)
+		if type(list) ~= "table" then error(file .. " must return a list of { name, build, options } scenarios", 0) end
+		for _, scenario in ipairs(list) do scenarios[#scenarios + 1] = scenario end
+	end
+	return scenarios
+end
+
 -- options: proof, scenarios ({ name, build, options }), filters, print,
 -- after(scenario), and for one-off renders: overrides (merged over each
 -- scenario's snapshot options), prepare(region, scenario) (runs between the
