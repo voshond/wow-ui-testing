@@ -324,6 +324,47 @@ local position = C_Map.GetPlayerMapPosition(1429, "player")
 - `Mock.Install` puts the player outdoors and standing in Stormwind City.
   `State.GetWorld()` returns the stored position for checks in specs.
 
+### Minimap
+
+`wowmock/minimap.lua` gives the Minimap its engine. It works on the mock's
+own Minimap and on the one Blizzard_Minimap makes.
+
+```lua
+Minimap:SetZoom(3)                 -- minimapZoom CVar; indoors it is minimapInsideZoom
+C_Minimap.GetViewRadius()          -- 133.33 yards outdoors at zoom 3
+Minimap:PingLocation(10, -5)       -- MINIMAP_PING("player", -5, 10)
+State.SetTracking({ { name = "Find Herbs", spellID = 2383, active = true } })
+State.SetMinimapBlips({ { name = "Peacebloom", y = -8840, x = 610 } })
+State.GetMinimap()                 -- zoom, pings, blob settings, inset, tracking
+```
+
+- `GetZoomLevels` is 6. Outdoors and indoors each keep their own zoom, and
+  `C_Minimap.GetViewRadius` reads the client's indoor or outdoor table.
+- The blob setters (`SetQuestBlobRingScalar`, ...), `SetIconScale`, the
+  rotate CVar (`rotateMinimap`, "0" at install), the inset and the ground and
+  rotation switches keep their values.
+- `C_Minimap.SetTracking` and `ClearAllTracking` fire
+  `MINIMAP_UPDATE_TRACKING`. A stand-in: turning one spell on turns the other
+  spells off.
+- Unverified client details are off until a spec sets
+  `Mock.minimapUnverified = true`: a view radius of 0 for
+  `Mock.MINIMAP_ZOOM_FRAMES` (2) `Mock.Advance` steps after a zoom, and blips
+  that answer `C_TooltipInfo.GetMinimapMouseover` within
+  `Mock.MINIMAP_BLIP_HIT` (8) screen units. Off, no blip answers the mouse.
+
+Blizzard's own cluster frames (`MinimapCluster`, its Minimap,
+`GameTimeFrame`, `AddonCompartmentFrame`) come from the pinned source. Load
+Blizzard's Settings table first:
+
+```lua
+Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
+Blizzard.Load("Blizzard_Minimap")
+```
+
+The mock's own Minimap hides, and the global `Minimap` is Blizzard's. The
+TOC's other dependencies (Blizzard_ActionBar, Blizzard_EditMode) do not load,
+so `MinimapCluster` has no Edit Mode methods.
+
 Regenerate a snapshot from a wow-ui-source checkout with
 `luajit scripts/api-snapshot.lua [source dir] [output]`.
 

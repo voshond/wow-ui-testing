@@ -122,7 +122,7 @@ describe("Client API contract", function()
 	it("uses the client's enum values and enum metas", function()
 		local snapshot = API.Snapshot()
 		-- Enums only the glue screens' docs have.
-		local undocumented = { GameMode = true, StoreError = true }
+		local undocumented = { GameMode = true, GameRule = true, StoreError = true }
 		for enum, fields in pairs(Enum) do
 			local base = enum:match("^(.+)Meta$")
 			local expected = snapshot.enums[enum] or (base and snapshot.enumMeta[base])

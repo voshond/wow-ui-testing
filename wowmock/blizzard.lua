@@ -18,6 +18,12 @@ mainline family, loaded in the game (Global) environment.
   Blizzard.Load(name, { survey = true })    keeps going and returns every failure
   Blizzard.Load(name, { files = { ... } })  only these files of its TOC, in TOC
                                             order, without dependencies
+
+TOCs that name dependencies with "## Dep:" lines (Blizzard_Minimap) load
+without them. Blizzard_Minimap needs only Blizzard's Settings table first:
+
+  Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
+  Blizzard.Load("Blizzard_Minimap")
 ]]
 local Mock = require("wowmock")
 local Loader = require("wowmock.loader")
