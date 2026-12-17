@@ -71,6 +71,8 @@ return {
   code no spec touches.
 - `proof`: what the render CLI reads, see
   [Rendering for agents](#rendering-for-agents).
+- `driver`: what the driver CLI reads, see
+  [Driving an addon](#driving-an-addon).
 
 ## Using wowmock
 
@@ -505,6 +507,84 @@ and 2 on a usage or config error. An unknown name prints the scenario list.
   that the anchors don't give a position, and the region does not draw.
   `! size` means that the anchors override a stored size. The header line
   converts screen pixels to PNG pixels.
+
+## Driving an addon
+
+One command loads the addon on the mocked client and runs a script of steps:
+events, time, clicks, slash commands and keys. Each step prints a short
+result. The script can print a frame tree, list errors and render a PNG, so
+an agent can check a change in seconds without a spec.
+
+### Add a driver setup
+
+Give `wut.config.lua` a `driver` section. Its `setup` returns a function
+that installs the mock, loads the addon and returns the addon's `ns` and,
+optionally, the frame that `tree` and `render` use when a step names none:
+
+```lua
+driver = { setup = "tests/driver.lua" },
+```
+
+```lua
+-- tests/driver.lua
+return function()
+	local ns = Helpers.LoadAddon() -- your spec helper: Mock.Install, LoadToc
+	return ns, ns.MainFrame
+end
+```
+
+The config's `path` and `setup` apply. `tree` and `render` also need the
+`proof` section (see [Rendering for agents](#rendering-for-agents)).
+`--scenario NAME` starts from a proof scenario's `build` instead of the
+driver setup, and the scenario's frame is the default frame.
+
+### Run a script
+
+```sh
+lib="$(bash scripts/fetch-wut.sh)"
+luajit "$lib/wowmock/cli.lua" --run 'event PLAYER_ENTERING_WORLD true false; advance 2; click MyPanel.Close; slash /x on; tree MyPanel; errors; render .proof/out.png'
+luajit "$lib/wowmock/cli.lua" --scenario settings-open --run 'wheel MyPanel.List -1; render .proof/scrolled.png'
+```
+
+Steps are apart by `;` or a new line:
+
+| Step | What it does |
+| --- | --- |
+| `event NAME [ARG...]` | Fires the event. `12`, `true`, `false`, `nil` and `"quoted text"` become those values. |
+| `advance SECONDS` | `Mock.Advance`: timers, `OnUpdate` scripts and animations run. |
+| `click FRAME [BUTTON]` | `Mock.Click` at the frame's centre. |
+| `drag FRAME DX DY [BUTTON]` | `Mock.Drag`. |
+| `wheel FRAME [DELTA]` | `Mock.Wheel`, 1 (up) when no delta is given. |
+| `cursor X Y` | `Mock.MoveCursor`, in screen units from the bottom left. |
+| `slash LINE` | `Mock.Slash` with the rest of the step. |
+| `press KEY` | `Mock.Press`. |
+| `tree [FRAME]` | Prints the frame tree (see [Read the result](#read-the-result)). |
+| `errors` | Lists the failed steps and the errors so far. |
+| `render FILE [FRAME]` | Writes the PNG (and its `.quads.txt`) and lists the calls the mock did not implement. |
+| `lua CODE` | Runs the rest of the script as Lua with `Mock`, `ns` and `frame`, and prints what it returns. `lua ns.db.shown` works without `return`. |
+
+`FRAME` is a global name with the keys under it, for example `MyPanel.Close`.
+
+```text
+  ok   event PLAYER_ENTERING_WORLD true false 1 frame listens
+  ok   advance 2                            GetTime() 102.0
+  ok   click MyPanel.Close                  MyPanel.Close took the click
+  ok   slash /x on                          SlashCmdList.X
+       chat: X: on
+  FAIL click MyPanel.Missing
+    no frame MyPanel.Missing
+  ok   errors                               1 error
+       click MyPanel.Missing: no frame MyPanel.Missing
+  ok   render .proof/out.png                .proof/out.png
+7 steps, 1 failed, 1 errors
+```
+
+- A failing step prints its error and traceback, and the run goes on.
+- What the addon prints shows under the step as `chat:` lines.
+- The CLI replaces `geterrorhandler()` with a collector: an error the addon
+  hands to it does not stop the step, and `errors` lists it.
+- The command exits 1 when a step failed or an error was collected, and 2 on
+  a usage or config error.
 
 ## Client data
 

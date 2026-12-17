@@ -77,6 +77,15 @@ function Config.NormalizeProof(raw)
 	return { setup = raw.setup, scenarios = scenarios }
 end
 
+-- The driver section the driver CLI (wowmock/cli.lua) reads: setup, a file
+-- that returns a function that installs the mock and loads the addon.
+function Config.NormalizeDriver(raw)
+	if raw == nil then return nil end
+	if type(raw) ~= "table" then error("config.driver must be a table", 0) end
+	if type(raw.setup) ~= "string" then error("config.driver.setup must name the file that loads the addon", 0) end
+	return { setup = raw.setup }
+end
+
 function Config.Normalize(raw)
 	if type(raw) ~= "table" then error("config must return a table", 0) end
 	local specs = {}
@@ -94,6 +103,7 @@ function Config.Normalize(raw)
 		path = List(raw.path, "path"),
 		setup = raw.setup,
 		proof = Config.NormalizeProof(raw.proof),
+		driver = Config.NormalizeDriver(raw.driver),
 		syntax = { include = List(syntax.include, "syntax.include"), exclude = List(syntax.exclude, "syntax.exclude") },
 	}
 end
@@ -123,6 +133,19 @@ function Config.LoadProof(file)
 	local proof = Config.NormalizeProof(raw.proof)
 	if not proof then error(file .. " has no proof section (see the README, Rendering for agents)", 0) end
 	return { path = List(raw.path, "path"), proof = proof }
+end
+
+-- Only what the driver CLI needs: the driver section, and the proof section
+-- when there is one (for tree, render and --scenario).
+function Config.LoadDriver(file)
+	local raw = LoadRaw(file)
+	if type(raw) ~= "table" then error("config must return a table", 0) end
+	return {
+		path = List(raw.path, "path"),
+		setup = raw.setup,
+		proof = Config.NormalizeProof(raw.proof),
+		driver = Config.NormalizeDriver(raw.driver),
+	}
 end
 
 function Config.SpecPath(config, key)
