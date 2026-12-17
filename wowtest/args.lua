@@ -49,7 +49,8 @@ Usage: luajit wowtest/cli.lua [options] [path filters...]
   --tag NAME            only tests tagged #NAME (in a describe or it name)
   -j, --jobs [N]        spec files in parallel, one process per CPU (or N),
                         slowest first after a --times run
-  --times               also report how long each spec file took
+  --times               also report how long each spec file took (and, with -j,
+                        each worker's peak memory)
   --lint                check the global reads and writes of the files in the
                         config's lint section instead of running specs
   --config FILE         host config (default: wut.config.lua, then tests/wut.config.lua)

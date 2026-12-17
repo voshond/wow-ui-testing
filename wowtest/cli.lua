@@ -135,13 +135,22 @@ local function ReportFile(result)
 	io.flush()
 end
 
+-- The process's peak resident memory in MB (Linux), or nil.
+local function PeakMegabytes()
+	local status = io.open("/proc/self/status")
+	if not status then return nil end
+	local kilobytes = status:read("*a"):match("VmHWM:%s*(%d+)")
+	status:close()
+	return kilobytes and tonumber(kilobytes) / 1024
+end
+
 if options.child then
 	local key = options.paths[1]
 	local result = Suite.RunFile(key, Config.SpecPath(config, key), filters, Now)
 	ReportFile(result)
 	local out = io.open(options.child, "w")
-	out:write(string.format("return { file = %q, passed = %d, failed = %d, seconds = %.6f, failures = {\n",
-		result.file, result.passed, result.failed, result.seconds))
+	out:write(string.format("return { file = %q, passed = %d, failed = %d, seconds = %.6f, peak = %s, failures = {\n",
+		result.file, result.passed, result.failed, result.seconds, tostring(PeakMegabytes() or "nil")))
 	for _, failure in ipairs(result.failures) do out:write(string.format("%q,\n", failure)) end
 	out:write("} }\n")
 	out:close()
@@ -238,13 +247,16 @@ print()
 if options.times then
 	Times.Save(Times.Path(configFile), results)
 	table.sort(results, function(a, b) return a.seconds > b.seconds end)
-	print(string.format("%8s %6s %9s  %s", "seconds", "tests", "per test", "spec"))
+	-- Parallel workers run one spec file each, so their peak memory is that file's.
+	print(string.format("%8s %6s %9s %7s  %s", "seconds", "tests", "per test", "peak MB", "spec"))
 	for _, result in ipairs(results) do
 		local tests = result.passed + result.failed
-		print(string.format("%8.2f %6d %9.3f  %s", result.seconds, tests, result.seconds / math.max(tests, 1), result.file))
+		local peak = result.peak and string.format("%7d", result.peak) or string.format("%7s", "")
+		print(string.format("%8.2f %6d %9.3f %s  %s", result.seconds, tests, result.seconds / math.max(tests, 1), peak,
+			result.file))
 	end
-	if syntaxCommand then print(string.format("%8.2f %6s %9s  %s", syntaxSeconds, "", "", "(syntax check)")) end
-	print(string.format("%8.2f %6d %9s  %s", Now() - startedAt, passed + failed, "", "(total, wall clock)"))
+	if syntaxCommand then print(string.format("%8.2f %6s %9s %7s  %s", syntaxSeconds, "", "", "", "(syntax check)")) end
+	print(string.format("%8.2f %6d %9s %7s  %s", Now() - startedAt, passed + failed, "", "", "(total, wall clock)"))
 end
 for _, failure in ipairs(failures) do print("FAIL " .. failure) end
 local selectedNothing = passed + failed == 0

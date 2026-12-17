@@ -33,7 +33,7 @@ luajit wowtest/cli.lua -j               all specs, one process per CPU
 luajit wowtest/cli.lua runner/          only spec/runner/
 luajit wowtest/cli.lua -t "full health" only tests whose name contains the text
 luajit wowtest/cli.lua --tag shields    only tests tagged #shields
-luajit wowtest/cli.lua --times          also time each spec file
+luajit wowtest/cli.lua --times          also time each spec file (and its peak memory with -j)
 luajit wowtest/cli.lua --lint           check the addon's globals (Linting globals)
 ```
 
@@ -49,6 +49,19 @@ cap or the OOM killer. Under LuaJIT the parent ignores SIGTERM while its
 workers run, so a memory-capped `systemd-run --scope` that stops every process
 still gets the summary and a non-zero exit. Lua 5.1 works as well as LuaJIT, except for
 specs that load the BLP decoder, the quad painter or the text measurer.
+
+Each `-j` worker needs as much memory as its spec file's largest client:
+about 50 MB for a small addon, and 0.5 to 0.9 GB for a spec that builds a
+raid of unit frames. `--times` with `-j` prints each file's peak in MB. On a
+16 GB machine, run one suite at a time in a capped scope with `-j 4`:
+
+```sh
+systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 luajit wowtest/cli.lua -j 4
+```
+
+The largest consumer suite measured (1241 specs, one spec file at 3.7 GB)
+peaks at 3.7 GB in total that way. Without the cap, `-j` starts one worker per
+CPU and can run the machine out of memory.
 
 ## Configuring wowtest
 
@@ -134,6 +147,9 @@ Mock.Advance(2.5)
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
   unit API that returns secrets (see [Game state](#game-state)). Extensions are kept by name: their `globals`
   are cleared on every install and their steps run before the API is enforced.
+  An install also removes the previous install's named widgets from `_G`, so
+  the garbage collector can free the previous client. A widget the spec still
+  holds in a local keeps its client alive until the spec drops it.
 - Every install loads Blizzard's own `Blizzard_SharedXMLBase`,
   `Blizzard_SharedXML`, `Blizzard_GamepadSmartNavigation` and
   `Blizzard_StaticPopup` and their dependencies from the pinned wow-ui-source
@@ -202,7 +218,10 @@ Mock.Advance(2.5)
   mock implemented after v0.1.8 (`EnableMouse`, `SetMultiLine`,
   `SetTextInsets`, `SetWordWrap`, `SetShadowOffset`, `SetHorizTile`, ...)
   keep state and still record their calls. Specs should read the getter
-  (`IsMouseEnabled`, `GetTextInsets`) where one exists.
+  (`IsMouseEnabled`, `GetTextInsets`) where one exists. A widget keeps its
+  calls in a compact log (`obj.__log`) until a spec reads `obj.__calls`. The
+  first read turns the log into the list of `{ method, args... }`, and later
+  calls append to that list.
 - `Mock.SetHovered(frame[, hovered])` puts the mouse over a frame (or takes it
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
