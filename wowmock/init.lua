@@ -587,6 +587,11 @@ function Methods:CreateTexture(name, layer)
 	t.__state.layer = layer
 	return t
 end
+function Methods:CreateMaskTexture(name, layer, template, sublevel)
+	local mask = NewObject("MaskTexture", self, name)
+	mask.__state.layer, mask.__state.sublevel = layer, sublevel
+	return mask
+end
 function Methods:CreateLine(name, layer)
 	local line = NewObject("Line", self, name)
 	line.__state.layer = layer
@@ -680,7 +685,12 @@ function Methods:SetTimeSpan(start, finish)
 end
 
 -- Texture
-function Methods:SetTexture(texture) self.__state.texture = texture end
+-- Wrap modes ("CLAMP", "REPEAT", "CLAMPTOBLACKADDITIVE") decide what a mask
+-- shows outside its own rect.
+function Methods:SetTexture(texture, wrapH, wrapV)
+	self.__state.texture = texture
+	self.__state.wrapH, self.__state.wrapV = wrapH, wrapV
+end
 function Methods:SetTexCoord(...) self.__state.texCoords = { ... } end
 function Methods:SetBlendMode(mode) self.__state.blendMode = mode end
 function Methods:SetTextureSliceMargins(left, top, right, bottom)
@@ -705,6 +715,23 @@ function Methods:SetDesaturation(strength)
 	self.__state.desaturation = strength
 end
 function Methods:GetTexture() return self.__state.texture end
+-- A texture's masks, in the order they were added; each adds once.
+function Methods:AddMaskTexture(mask)
+	local masks = self.__state.masks or {}
+	self.__state.masks = masks
+	for _, added in ipairs(masks) do
+		if added == mask then return end
+	end
+	masks[#masks + 1] = mask
+end
+function Methods:RemoveMaskTexture(mask)
+	local masks = self.__state.masks or {}
+	for index = #masks, 1, -1 do
+		if masks[index] == mask then table.remove(masks, index) end
+	end
+end
+function Methods:GetNumMaskTextures() return #(self.__state.masks or {}) end
+function Methods:GetMaskTexture(index) return (self.__state.masks or {})[index] end
 function Methods:SetVertexColor(r, g, b, a) self.__state.vertexColor = { r, g, b, a } end
 function Methods:SetColorTexture(r, g, b, a) self.__state.colorTexture = { r, g, b, a } end
 -- Like the client, the texture then reports the atlas's file and drops
