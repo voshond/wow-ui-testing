@@ -47,7 +47,8 @@ Usage: luajit wowtest/cli.lua [options] [path filters...]
   shields_spec.lua      exactly that spec file
   -t, --test TEXT       only tests whose full name contains TEXT
   --tag NAME            only tests tagged #NAME (in a describe or it name)
-  -j, --jobs [N]        spec files in parallel, one process per CPU (or N)
+  -j, --jobs [N]        spec files in parallel, one process per CPU (or N),
+                        slowest first after a --times run
   --times               also report how long each spec file took
   --lint                check the global reads and writes of the files in the
                         config's lint section instead of running specs

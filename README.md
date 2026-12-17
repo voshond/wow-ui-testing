@@ -34,7 +34,13 @@ luajit wowtest/cli.lua runner/          only spec/runner/
 luajit wowtest/cli.lua -t "full health" only tests whose name contains the text
 luajit wowtest/cli.lua --tag shields    only tests tagged #shields
 luajit wowtest/cli.lua --times          also time each spec file
+luajit wowtest/cli.lua --lint           check the addon's globals (Linting globals)
 ```
+
+A `--times` run saves each spec file's seconds to `.wowtest-times.lua` next
+to the config (add it to `.gitignore`). Later `-j` runs start files without a
+timing first (largest first), then the timed ones, slowest first, so the run
+does not end on one long file.
 
 A run that selects no tests fails. With `-j`, a spec file whose worker died
 before it reported a result fails too, and so does each file the run did not

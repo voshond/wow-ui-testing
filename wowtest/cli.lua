@@ -9,6 +9,7 @@ local Assert = require("wowtest.assert")
 local Config = require("wowtest.config")
 local Filter = require("wowtest.filter")
 local Suite = require("wowtest.suite")
+local Times = require("wowtest.times")
 local Quote = Config.Quote
 
 local ok, options = pcall(Args.Parse, arg)
@@ -196,7 +197,7 @@ if parallel then
 		order[index] = { index = index, key = key, size = handle:seek("end") }
 		handle:close()
 	end
-	table.sort(order, function(a, b) return a.size > b.size end)
+	Times.Order(order, Times.Load(Times.Path(configFile)))
 	local list = io.open(dir .. "/files", "w")
 	for _, entry in ipairs(order) do list:write(dir, "/", entry.index, ".lua ", entry.key, "\n") end
 	list:close()
@@ -235,6 +236,7 @@ end
 
 print()
 if options.times then
+	Times.Save(Times.Path(configFile), results)
 	table.sort(results, function(a, b) return a.seconds > b.seconds end)
 	print(string.format("%8s %6s %9s  %s", "seconds", "tests", "per test", "spec"))
 	for _, result in ipairs(results) do
