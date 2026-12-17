@@ -822,6 +822,38 @@ local function InstallReaders()
 		local aura = FindAura(Find(unit), auraInstanceID)
 		return not (aura and Matches(aura, filter))
 	end
+	-- Aura tooltip data: the aura's name in white, then its description
+	-- (aura.description, else Mock.spells[spellId].description). Stand-in:
+	-- the client also shows the time left and lines from the spell's data.
+	local function AuraTooltip(aura)
+		if not aura then return nil end
+		local lines = { { type = Enum.TooltipDataLineType.None, leftText = aura.name, leftColor = HIGHLIGHT_FONT_COLOR } }
+		local spell = Mock.spells[aura.spellId]
+		local description = aura.description or spell and spell.description
+		if description then
+			lines[2] = { type = Enum.TooltipDataLineType.None, leftText = description, leftColor = NORMAL_FONT_COLOR,
+				wrapText = true }
+		end
+		return { type = Enum.TooltipDataType.UnitAura, id = aura.spellId, lines = lines }
+	end
+	-- The buff and debuff getters add their kind to the filter; the aura
+	-- getters by instance ID take any aura without a filter.
+	local function Kind(kind, filter) return kind and kind .. "|" .. (filter or "") or filter end
+	local function ByID(kind)
+		return function(unit, auraInstanceID, filter)
+			local aura = FindAura(Find(unit), auraInstanceID)
+			filter = Kind(kind, filter)
+			if aura and (not filter or Matches(aura, filter)) then return AuraTooltip(aura) end
+		end
+	end
+	local function ByIndex(kind)
+		return function(unit, index, filter) return AuraTooltip(Filtered(unit, Kind(kind, filter))[index]) end
+	end
+	_G.C_TooltipInfo = {
+		GetUnitAura = ByIndex(), GetUnitBuff = ByIndex("HELPFUL"), GetUnitDebuff = ByIndex("HARMFUL"),
+		GetUnitAuraByAuraInstanceID = ByID(), GetUnitBuffByAuraInstanceID = ByID("HELPFUL"),
+		GetUnitDebuffByAuraInstanceID = ByID("HARMFUL"),
+	}
 	auras.GetAuraDuration = function(unit, auraInstanceID)
 		local duration = C_DurationUtil.CreateDuration()
 		local aura = FindAura(Find(unit), auraInstanceID)
