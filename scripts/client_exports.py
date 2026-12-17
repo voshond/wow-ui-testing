@@ -21,6 +21,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The Blizzard addons the mock loads by default or on request
+# (docs/research/blizzard-templates.md, Recommendation).
+BLIZZARD_ADDONS = (
+    "Blizzard_SharedXMLBase", "Blizzard_SharedXML", "Blizzard_Menu", "Blizzard_Colors", "Blizzard_Fonts_Shared",
+    "Blizzard_Narration", "Blizzard_HelpPlate", "Blizzard_ProjectConstants", "Blizzard_PrintHandler",
+    "Blizzard_LoadLocale", "Blizzard_SharedXMLGame", "Blizzard_UIPanelTemplates", "Blizzard_GameTooltip",
+    "Blizzard_Minimap",
+)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -129,8 +138,16 @@ def source_files(patterns, root):
     return sorted(files)
 
 
-def parse_arguments(cache, scan_help, options=None):
-    """The shared command line; options(parser) adds a script's own."""
+def blizzard_scan(args):
+    """The scan of the Blizzard addons in the --source checkout."""
+    addons = (args.source or ROOT / f".client-source/{args.flavor}").resolve() / "Interface/AddOns"
+    if not addons.is_dir():
+        raise ValueError(f"{addons} is missing: run bash scripts/update-client-source.sh --sync")
+    return tuple(f"{name}/**/*.{extension}" for name in BLIZZARD_ADDONS for extension in ("lua", "xml")), addons
+
+
+def parse_arguments(cache, scan_help):
+    """The shared command line."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--flavor", default="forever")
     parser.add_argument("--update", action="store_true")
@@ -141,8 +158,7 @@ def parse_arguments(cache, scan_help, options=None):
     parser.add_argument("--scan", nargs="+", metavar="GLOB", help=scan_help)
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="where --scan globs start (default: current directory)")
     parser.add_argument("--output", type=Path)
-    if options:
-        options(parser)
+    parser.add_argument("--source", type=Path, help="the wow-ui-source checkout (default: .client-source/<flavor>)")
     args = parser.parse_args()
     if args.update and (args.check or args.fetch or args.check_pin):
         parser.error("--update cannot be combined with validation or --fetch")

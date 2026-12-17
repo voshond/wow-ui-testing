@@ -43,6 +43,44 @@ describe("wowmock client data", function()
 		assert.is_nil(rawget(_G, "WUT_STALE_STRING"))
 	end)
 
+	it("answers C_Texture.GetAtlasInfo from the pinned atlas table, case-insensitively", function()
+		Mock.Install()
+		assert.same({
+			elementName = "UI-Frame-Metal-CornerTopLeft", file = 2406979, width = 75, height = 75, rawSize = { x = 75, y = 75 },
+			leftTexCoord = 0.001953125, rightTexCoord = 0.294921875, topTexCoord = 0.001953125, bottomTexCoord = 0.294921875,
+			tilesHorizontally = false, tilesVertically = false,
+		}, C_Texture.GetAtlasInfo("ui-frame-metal-cornertopleft"))
+		assert.is_true(C_Texture.GetAtlasInfo("_UI-Frame-Metal-EdgeTop").tilesHorizontally)
+		assert.is_nil(C_Texture.GetAtlasInfo("WUT-No-Such-Atlas"))
+	end)
+
+	it("sizes SetAtlas(name, true) from the pinned table, unless Mock.atlasInfo overrides the atlas", function()
+		Mock.Install()
+		local texture = CreateFrame("Frame"):CreateTexture()
+		texture:SetAtlas("UI-Frame-Metal-CornerTopLeft", true)
+		assert.same({ 75, 75 }, { texture:GetSize() })
+		Mock.atlasInfo["UI-Frame-Metal-CornerTopLeft"] = { width = 10, height = 12, tilesV = true }
+		texture:SetAtlas("UI-Frame-Metal-CornerTopLeft", true)
+		assert.same({ 10, 12 }, { texture:GetSize() })
+		assert.is_true(texture:GetVertTile())
+		local info = C_Texture.GetAtlasInfo("UI-Frame-Metal-CornerTopLeft")
+		assert.same({ 0, 1, 0, 1 }, { info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord })
+	end)
+
+	it("adds a host's atlas table", function()
+		local path = os.tmpname()
+		local handle = assert(io.open(path, "w"))
+		handle:write(string.format('return { build = %q, atlases = { ["WUT-Host-Atlas"] = { file = 1, width = 20, height = 10,'
+			.. ' left = 0, right = 0.5, top = 0, bottom = 1, tilesH = false, tilesV = false } } }', BUILD))
+		handle:close()
+		ClientData.Add(path)
+		Mock.Install()
+		os.remove(path)
+		local info = C_Texture.GetAtlasInfo("wut-host-atlas")
+		assert.same({ "WUT-Host-Atlas", 20, 0.5 }, { info.elementName, info.width, info.rightTexCoord })
+		assert.equals(75, C_Texture.GetAtlasInfo("UI-Frame-Metal-CornerTopLeft").width)
+	end)
+
 	it("loads SharedColorConstants.lua from the pinned source, when present", function()
 		local version = io.open(".client-source/forever/version.txt")
 		if not version then
