@@ -22,6 +22,8 @@ drops the sample unit, so only the units a scenario sets exist.
 
 The same unit can stand behind several tokens (SetTarget("party2"), the
 player as raid1): a change fires its unit events once per token.
+
+wowmock/world.lua adds the world and map setters (SetPosition, SetZone, ...).
 ]]
 local State = {}
 
