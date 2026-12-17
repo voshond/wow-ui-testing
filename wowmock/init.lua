@@ -967,7 +967,12 @@ local function TextMeasurer()
 	if textMeasurer == nil then
 		local ok, Text = pcall(require, "wowproof.text")
 		local GameFonts = ok and require("wowproof.sources.game_fonts")
-		textMeasurer = ok and { Text = Text, fonts = GameFonts.Default() } or false
+		local AddonFiles = ok and require("wowproof.sources.addon_files")
+		local gameFonts = ok and GameFonts.Default()
+		local function Fonts(path)
+			return AddonFiles.Resolve(path) or (gameFonts and gameFonts(path))
+		end
+		textMeasurer = ok and { Text = Text, fonts = Fonts } or false
 	end
 	return textMeasurer or nil
 end
