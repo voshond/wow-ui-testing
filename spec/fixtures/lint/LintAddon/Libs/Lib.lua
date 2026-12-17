@@ -1,0 +1,1 @@
+LibThingGlobal = SomethingTheLibReads

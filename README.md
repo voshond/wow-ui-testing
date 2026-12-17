@@ -34,7 +34,13 @@ luajit wowtest/cli.lua runner/          only spec/runner/
 luajit wowtest/cli.lua -t "full health" only tests whose name contains the text
 luajit wowtest/cli.lua --tag shields    only tests tagged #shields
 luajit wowtest/cli.lua --times          also time each spec file (and its peak memory with -j)
+luajit wowtest/cli.lua --lint           check the addon's globals (Linting globals)
 ```
+
+A `--times` run saves each spec file's seconds to `.wowtest-times.lua` next
+to the config (add it to `.gitignore`). Later `-j` runs start files without a
+timing first (largest first), then the timed ones, slowest first, so the run
+does not end on one long file.
 
 A run that selects no tests fails. With `-j`, a spec file whose worker died
 before it reported a result fails too, and so does each file the run did not
@@ -86,6 +92,37 @@ return {
   [Rendering for agents](#rendering-for-agents).
 - `driver`: what the driver CLI reads, see
   [Driving an addon](#driving-an-addon).
+- `lint`: what `--lint` checks, see [Linting globals](#linting-globals).
+
+### Linting globals
+
+`luajit .wut/wowtest/cli.lua --lint` checks every global the addon's Lua files
+read or write, from LuaJIT's compiled bytecode, and fails on a problem:
+
+```lua
+lint = {
+	include = { "MyAddon" },
+	exclude = { "*/Libs/*" },
+	globals = { "SLASH_MYADDON*", "BINDING_NAME_MYADDON_*" },
+	allow = { "LibStub" },
+	clientdata = { "tests/globals.lua" },
+},
+```
+
+```console
+$ luajit .wut/wowtest/cli.lua --lint
+MyAddon/Core.lua:41: writes the global count
+MyAddon/UI.lua:12: reads the unknown global GameTooltp
+Lint: 9 files, 2 problems
+```
+
+A write is a problem unless the name is the addon's own: a SavedVariable or
+`AddonCompartmentFunc` function of a TOC in `include`, or a `globals` entry. A
+read is a problem unless the client has the name (the API snapshot, Lua's base
+library, a frame Blizzard's XML names, or a global `wowmock` defines), the
+addon writes it, or `allow` lists it. Entries are names, or patterns where `*`
+matches any text. `clientdata` adds the host's GlobalStrings tables
+(`scripts/global_tables.py --scan`). Writes through `_G` are not seen.
 
 ## Using wowmock
 
@@ -113,23 +150,33 @@ Mock.Advance(2.5)
   An install also removes the previous install's named widgets from `_G`, so
   the garbage collector can free the previous client. A widget the spec still
   holds in a local keeps its client alive until the spec drops it.
-- Every install loads Blizzard's own `Blizzard_SharedXMLBase` and
-  `Blizzard_SharedXML` and their dependencies from the pinned wow-ui-source
+- Every install loads Blizzard's own `Blizzard_SharedXMLBase`,
+  `Blizzard_SharedXML`, `Blizzard_GamepadSmartNavigation` and
+  `Blizzard_StaticPopup` and their dependencies from the pinned wow-ui-source
   (`wowmock/blizzard.lua`): `Mixin`, pools, `CallbackRegistry`,
   `BackdropTemplate`, `NineSlice`, `ColorMixin`, layout frames, scroll boxes,
-  menus, and the button, panel and tooltip templates are the client's code.
+  menus, static popups, and the button, panel and tooltip templates are the
+  client's code. The popup frames (`StaticPopup1` to `4`) load at the first
+  `StaticPopup_Show`.
   The first install checks out the pinned commit into the library's
   `.client-source/forever` (needs `git` and network once); `WUT_CLIENT_SOURCE`
   names another checkout of that commit instead. It adds about 0.1 seconds
   per test process. Every client enum, its `Enum.<Name>Meta` and the
   documented `Constants` tables come from the snapshot. `print` reaches
-  `Mock.messages` through Blizzard's print handler, and
-  `MenuUtil.CreateContextMenu` keeps its description in `Mock.contextMenu`
-  instead of opening a menu.
+  `Mock.messages` through Blizzard's print handler.
+- Menus and static popups are Blizzard's, answered with clicks
+  (`wowmock/dialogs.lua`). `Mock.PickMenu(text, ...)` clicks the entry `text`
+  of the open menu (more texts click through submenus:
+  `Mock.PickMenu("Sort", "By name")`). `Mock.AcceptPopup(text)` types `text`
+  into the shown popup's edit box (when given) and clicks its first button;
+  `Mock.CancelPopup()` clicks its second. Each names what is shown when its
+  entry or popup is not there.
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
-  `Mock.API.UseSnapshot(path)` switches builds. GameTooltip's engine methods
+  `Mock.API.UseSnapshot(path)` switches builds. Frame types without their
+  own mock behaviour (`QuestPOIFrame`, `ItemButton`) are still held to their
+  documented methods, and their calls are recorded in `__calls`. GameTooltip's engine methods
   that the client's documentation leaves out (`SetOwner`, `AddLine`,
   `NumLines`, ...) are listed in `Mock.API.UNDOCUMENTED`.
 - A `GameTooltip` keeps its owner and lines (`wowmock/tooltip.lua`):
@@ -474,6 +521,20 @@ Regenerate a snapshot from a wow-ui-source checkout with
        GITHUB_TOKEN: ${{ github.token }}
    ```
 
+## Upgrading to v0.5.0
+
+v0.5.0 opens Blizzard's own menus and static popups instead of keeping them
+aside. A host's specs change this:
+
+- `Mock.contextMenu` is gone: `MenuUtil.CreateContextMenu` opens Blizzard's
+  menu. Pick its entries with `Mock.PickMenu(text)`, and check what is open
+  with `Menu.GetManager():IsAnyMenuOpen()`.
+- `StaticPopupDialogs` holds Blizzard's shared dialogs too, and
+  `StaticPopup_Show` shows `StaticPopup1` to `4`. Answer them with
+  `Mock.AcceptPopup(text)` and `Mock.CancelPopup()`.
+- `frame:GetChildren()` returns child frames only, and `frame:GetRegions()` the
+  frame's textures and font strings, as in the client.
+
 ## Upgrading to v0.4.0
 
 v0.4.0 removes wowproof's SVG backend; v0.3.10 is the last release with it
@@ -711,8 +772,8 @@ Steps are apart by `;` or a new line:
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment and
-AreaTable exports. Generated from it:
+UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment,
+AreaTable and ManifestInterfaceData exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
@@ -724,6 +785,10 @@ AreaTable exports. Generated from it:
 - `clientdata/maps/forever-<build>.lua`, a map table: UiMaps, their
   assignments (where each map lies in the world) and their areas
   (`scripts/map_tables.py`). The position and `C_Map` functions read it.
+- `clientdata/files/forever-<build>.lua`, a file table: the file data ID of
+  each interface file path its scan names (`scripts/file_tables.py`).
+  `GetFileIDFromPath` and `Texture:GetTextureFileID` read it; a path it lacks
+  gives nil, as an unknown file does in the client.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock, its fixtures and the Blizzard addons
@@ -741,6 +806,13 @@ python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' 'MyAd
 local ClientData = require("wowmock.clientdata")
 ClientData.Add("tests/proof/atlases.lua")
 assets.atlases = function(name) return select(2, ClientData.Atlas(name)) end
+```
+
+The file table works the same way: the client has about 134k interface files,
+so a host scans its own paths and adds the table:
+
+```sh
+python3 -B .wut/scripts/file_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/files.lua
 ```
 
 The game has about 26k GlobalStrings (1.9 MB), so the lib's table keeps only

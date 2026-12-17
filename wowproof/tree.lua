@@ -28,10 +28,14 @@ function Tree.Label(adapter, region)
 	return (adapter.Type(region) or "?") .. " " .. Ref(adapter, region)
 end
 
-function Tree.Collect(adapter, region, out)
+-- The region and its descendants; `skip(region)` (optional) leaves a
+-- descendant's subtree out.
+function Tree.Collect(adapter, region, out, skip)
 	out = out or {}
 	out[#out + 1] = region
-	for _, child in ipairs(adapter.Children(region)) do Tree.Collect(adapter, child, out) end
+	for _, child in ipairs(adapter.Children(region)) do
+		if not (skip and skip(child)) then Tree.Collect(adapter, child, out, skip) end
+	end
 	return out
 end
 
@@ -114,17 +118,18 @@ end
 
 -- Every call in the tree under `root` the host did not implement, counted by
 -- method name; nil when the adapter can't tell.
-function Tree.Gaps(adapter, root)
+function Tree.Gaps(adapter, root, skip)
 	if not adapter.Gaps then return nil end
 	local names = {}
-	for _, region in ipairs(Tree.Collect(adapter, root)) do
+	for _, region in ipairs(Tree.Collect(adapter, root, nil, skip)) do
 		for _, name in ipairs(adapter.Gaps(region)) do names[#names + 1] = name end
 	end
 	return Tree.Count(names)
 end
 
--- `view` (optional) is the rendered picture: { left, top, scale }.
-function Tree.Render(adapter, layout, root, view)
+-- `view` (optional) is the rendered picture: { left, top, scale }; `skip`
+-- (optional) leaves the subtrees it returns true for out.
+function Tree.Render(adapter, layout, root, view, skip)
 	local lines = { "# Frame tree. Rects are screen pixels from the top left of the screen." }
 	if view then
 		lines[#lines + 1] = string.format("# PNG pixel = (screen - (%s, %s)) * %s", Number(view.left), Number(view.top),
@@ -148,7 +153,9 @@ function Tree.Render(adapter, layout, root, view)
 		local gaps = adapter.Gaps and adapter.Gaps(region)
 		if gaps and #gaps > 0 then details[#details + 1] = "! not implemented: " .. Tree.FormatCounts(Tree.Count(gaps)) end
 		for _, detail in ipairs(details) do lines[#lines + 1] = indent .. "    " .. detail end
-		for _, child in ipairs(adapter.Children(region)) do Walk(child, depth + 1) end
+		for _, child in ipairs(adapter.Children(region)) do
+			if not (skip and skip(child)) then Walk(child, depth + 1) end
+		end
 	end
 	Walk(root, 0)
 	return table.concat(lines, "\n") .. "\n"

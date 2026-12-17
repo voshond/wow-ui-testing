@@ -74,12 +74,35 @@ function Loader.TocFiles(tocPath)
 	return files
 end
 
+-- The client's file modules: what a Lua file returns is its module, named
+-- by the addon and the file's path in it ("Blizzard_Foo.Shared.Util" for
+-- Blizzard_Foo/Shared/Util.lua). import(name) returns one; a name that starts
+-- with "." is in the addon whose file imports it.
+local importing = {}
+
+local function ModuleName(path, addonName)
+	local file = path:match("/" .. addonName:gsub("%p", "%%%0") .. "/(.-)%.lua$")
+	return file and addonName .. "." .. file:gsub("/", ".")
+end
+
+function Loader.Import(name)
+	if name:sub(1, 1) == "." then name = (importing[#importing] or "") .. name end
+	local module = Mock.modules[name]
+	if module == nil then error("import: no module " .. name .. " was loaded", 2) end
+	return module
+end
+
 local function LoadFile(path, addonName, ns)
 	if Skipped(path) then return end
 	if path:match("%.xml$") then
 		Xml.Load(XmlDocument(path), path, function(file) LoadFile(file, addonName, ns) end)
 	elseif path:match("%.lua$") then
-		Compile(path)(addonName, ns)
+		importing[#importing + 1] = addonName
+		local ok, module = pcall(Compile(path), addonName, ns)
+		importing[#importing] = nil
+		if not ok then error(module, 0) end
+		local name = module ~= nil and ModuleName(path, addonName)
+		if name then Mock.modules[name] = module end
 	else
 		error("wowmock can't load " .. path)
 	end

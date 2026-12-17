@@ -6,12 +6,13 @@ the commit clientdata/<flavor>.json pins when it is missing or another one
 (bash scripts/update-client-source.sh --sync). WUT_CLIENT_SOURCE names another
 checkout of that commit instead.
 
-Mock.Install loads Blizzard.DEFAULT (Blizzard_SharedXMLBase, Blizzard_SharedXML
-and their dependencies) on every install.
+Mock.Install loads Blizzard.DEFAULT (Blizzard_SharedXMLBase, Blizzard_SharedXML,
+Blizzard_StaticPopup and their dependencies) on every install, and the static
+popup frames at the first StaticPopup_Show.
 
 Blizzard TOCs use directives addon TOCs don't: [Family] and [Game] path
 placeholders, and per-file [AllowLoadGameType ...], [ExcludeLoadGameType ...]
-and [AllowLoadEnvironment ...] tags. Forever is the camelot game of the
+and [AllowLoadEnvironment ...] tags, and [AllowLoad game|glue|both]. Forever is the camelot game of the
 mainline family, loaded in the game (Global) environment.
 
   Blizzard.Load("Blizzard_SharedXMLGame")   dependencies first, errors on a failure
@@ -44,7 +45,16 @@ local Blizzard = {
 	game = "Camelot",
 	gameTypes = { mainline = true, camelot = true },
 	environment = "Global",
-	DEFAULT = { "Blizzard_SharedXMLBase", "Blizzard_SharedXML" },
+	-- Files tagged [AllowLoad glue] are the login screen's.
+	allowLoad = "game",
+	-- Blizzard_GamepadSmartNavigation: Blizzard_Menu's elements call it.
+	DEFAULT = { "Blizzard_SharedXMLBase", "Blizzard_SharedXML", "Blizzard_GamepadSmartNavigation", "Blizzard_StaticPopup" },
+	-- The static popup frames (StaticPopup1 to 4) from Blizzard_StaticPopup_Game, and the
+	-- addons its TOC needs for them. They load at the first StaticPopup_Show: building
+	-- them takes longer than the rest of an install.
+	DIALOG_ADDONS = { "Blizzard_ItemButton", "Blizzard_AutoComplete", "Blizzard_MoneyFrame",
+		"Blizzard_AccessibilityTemplates", "Blizzard_GameMenuEsc", "Blizzard_GamepadSharedUtility" },
+	DIALOG_FILES = { "GameDialog.lua", "Mainline/GameDialog.lua", "GameDialog.xml" },
 	-- false: Mock.Install leaves Blizzard.DEFAULT out (scripts/blizzard-survey.lua).
 	loadDefault = true,
 }
@@ -74,6 +84,7 @@ local function Allowed(tags)
 		if tag == "AllowLoadGameType" and not AnyGameType(value) then return false end
 		if tag == "ExcludeLoadGameType" and AnyGameType(value) then return false end
 		if tag == "AllowLoadEnvironment" and value:lower() ~= Blizzard.environment:lower() then return false end
+		if tag == "AllowLoad" and value:lower() ~= "both" and value:lower() ~= Blizzard.allowLoad then return false end
 	end
 	return true
 end
@@ -227,6 +238,7 @@ local ENGINE = {
 	-- the mock's error frame, so only an addon's handler is kept. The mock
 	-- keeps raising errors (geterrorhandler stays error), so specs see them,
 	-- and calls the handler only with Mock.collectErrors.
+	import = function(name) return Loader.Import(name) end,
 	seterrorhandler = function(handler)
 		if not Mock.loadingBlizzard then Mock.errorHandler = handler end
 	end,
@@ -251,15 +263,35 @@ function Blizzard.Install()
 end
 
 -- Loads Blizzard.DEFAULT from the pinned source, whatever Blizzard.dir names.
+-- Runs `load` on the pinned source as Blizzard's code (Mock.loadingBlizzard).
+local function LoadPinned(load)
+	local dir, loading = Blizzard.dir, Mock.loadingBlizzard
+	Blizzard.dir, Mock.loadingBlizzard = Blizzard.DEFAULT_DIR, true
+	local ok, err = pcall(load)
+	Blizzard.dir, Mock.loadingBlizzard = dir, loading
+	if not ok then error(err, 0) end
+end
+
+function Blizzard.LoadDialogFrames()
+	LoadPinned(function()
+		for _, name in ipairs(Blizzard.DIALOG_ADDONS) do Blizzard.Load(name) end
+		Blizzard.Load("Blizzard_StaticPopup_Game", { files = Blizzard.DIALOG_FILES })
+	end)
+end
+
 function Blizzard.LoadDefault()
 	if not Blizzard.loadDefault then return end
-	local dir = Blizzard.dir
-	Blizzard.dir = Blizzard.DEFAULT_DIR
-	local ok, err = pcall(function()
+	LoadPinned(function()
 		for _, name in ipairs(Blizzard.DEFAULT) do Blizzard.Load(name) end
 	end)
-	Blizzard.dir = dir
-	if not ok then error(err, 0) end
+	local show, loaded = StaticPopup_Show, false
+	_G.StaticPopup_Show = function(...)
+		if not loaded then
+			loaded = true
+			Blizzard.LoadDialogFrames()
+		end
+		return show(...)
+	end
 end
 
 -- Loads `name` and the dependencies it can find, once per Mock.Install. With

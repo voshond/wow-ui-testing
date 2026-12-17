@@ -27,6 +27,16 @@ describe("wowproof tree", function()
 			.. "      anchor all points to parent\n", 1, true), text)
 	end)
 
+	it("leaves out a subtree skip(region) returns true for", function()
+		local hidden = scene.Node("Frame", frame, { name = "Skipped", width = 10, height = 10, points = { { point = "TOPLEFT" } } })
+		scene.Node("Frame", hidden, { name = "Inner", width = 5, height = 5, points = { { point = "TOPLEFT" } } })
+		local layout = Layout.New(scene.adapter, { width = 400, height = 300 })
+		local text = Tree.Render(scene.adapter, layout, frame, nil, function(region) return region == hidden end)
+		assert.is_not_nil(text:find("Frame Panel", 1, true), text)
+		assert.is_nil(text:find("Skipped", 1, true), text)
+		assert.is_nil(text:find("Inner", 1, true), text)
+	end)
+
 	it("inherits strata, names targets and marks hidden parents and alpha", function()
 		frame.shown = false
 		local child = scene.Node("Frame", frame, { name = "Child", alpha = 0.5, width = 10, height = 10,

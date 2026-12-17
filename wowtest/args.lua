@@ -11,6 +11,8 @@ function Args.Parse(list)
 		local value = list[i]
 		if value == "--times" then
 			options.times = true
+		elseif value == "--lint" then
+			options.lint = true
 		elseif value == "-h" or value == "--help" then
 			options.help = true
 		elseif value == "-t" or value == "--test" then
@@ -45,9 +47,12 @@ Usage: luajit wowtest/cli.lua [options] [path filters...]
   shields_spec.lua      exactly that spec file
   -t, --test TEXT       only tests whose full name contains TEXT
   --tag NAME            only tests tagged #NAME (in a describe or it name)
-  -j, --jobs [N]        spec files in parallel, one process per CPU (or N)
+  -j, --jobs [N]        spec files in parallel, one process per CPU (or N),
+                        slowest first after a --times run
   --times               also report how long each spec file took (and, with -j,
                         each worker's peak memory)
+  --lint                check the global reads and writes of the files in the
+                        config's lint section instead of running specs
   --config FILE         host config (default: wut.config.lua, then tests/wut.config.lua)
 
 Path filters are combined with "or"; -t and --tag narrow further. A run that

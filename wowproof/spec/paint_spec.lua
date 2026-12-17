@@ -64,6 +64,18 @@ describe("wowproof paint", function()
 		assert.is_true(Has(dump, "pos=10,10,10,30,110,10,110,30 uv=0,0,0,1,1,0,1,1 colors=1,0,0,0.5/"), dump)
 	end)
 
+	it("leaves out a subtree skip(region) returns true for", function()
+		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 0, 0, 1 } } })
+		local panel = scene.Node("Frame", frame, { width = 50, height = 10, points = { { point = "TOPLEFT" } } })
+		scene.Node("Texture", panel, { points = { { all = true } }, texture = { color = { 0, 0, 1, 1 } } })
+		local dump = Render()
+		assert.is_true(Has(dump, "colors=0,0,1,1/"), dump)
+		dump = Render(nil, { skip = function(region) return region == panel end })
+		assert.is_false(Has(dump, "colors=0,0,1,1/"), dump)
+		assert.is_true(Has(dump, "colors=1,0,0,1/"), dump)
+		assert.is_true(Has(Render(nil, { skip = function(region) return region == frame end }), "colors=1,0,0,1/"))
+	end)
+
 	it("fills status bars from their value, honouring reverse and vertical fill", function()
 		local bar = scene.Node("StatusBar", frame, {
 			points = { { all = true } }, bar = { min = 0, max = 200, value = 50, color = { 0, 1, 0, 1 } },
