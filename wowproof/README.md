@@ -1,10 +1,9 @@
 # wowproof
 
 Visual proof for World of Warcraft addon tests. wowproof takes the frame tree
-of a mocked client and renders it to SVG, PNG and an HTML contact sheet. It is
-plain Lua 5.1 / LuaJIT and has no dependencies. Two external tools are optional:
-`rsvg-convert` turns the SVGs into PNGs, and ImageMagick converts `.tga`/`.blp`
-textures.
+of a mocked client and renders it to PNG and an HTML contact sheet. Its default
+quad backend paints with its own rasteriser and needs LuaJIT, FreeType and
+ImageMagick (see the backend table under Use). ImageMagick also converts `.tga`/`.blp` textures.
 
 It never touches a widget directly. Everything goes through an **adapter**, so
 any mock (or any other frame model) can be rendered by writing one.
@@ -34,13 +33,22 @@ proof:Snapshot(MyFrame, "player-frame", { pad = 8, scale = 2, debug = false })
 proof:Sheet()
 ```
 
-`backend = "quads"` (or `WOWPROOF_BACKEND=quads`) paints a flat quad list
-with wowproof's own rasteriser instead of SVG and `rsvg-convert`. It needs
-LuaJIT and FreeType, takes the glyphs from the `.ttf` files in `fonts.dirs`
-(the file the font path names, else the one whose name has the family and
-weight `fonts.family` returns), and writes `<name>.quads.txt` next to the PNG
-instead of an SVG. It becomes the default once text, masks and blend modes are
-built on it; see `docs/research/raster-backend.md`.
+| Backend | Selected by | Writes | Needs |
+| --- | --- | --- | --- |
+| `quads` | default | `<name>.png` and `<name>.quads.txt` | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick |
+| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `<name>.svg`, and `<name>.png` with `png = true` | `rsvg-convert` (librsvg) and fontconfig for the PNG |
+
+The option wins over `WOWPROOF_BACKEND`. The quad backend paints a flat quad
+list with wowproof's own rasteriser. It takes the glyphs from the `.ttf` files
+in `fonts.dirs` (the file the font path names, else the one whose name has
+the family and weight `fonts.family` returns), and writes the quad list to
+`<name>.quads.txt` as the readable output for diffs. It always writes the
+PNG; `png` applies only to `svg`. Without LuaJIT or FreeType, `Proof.New`
+prints one warning to stderr and uses `svg`.
+
+The `svg` backend gets no new features: masks, blend modes, rotation, shadows,
+outlines, wrapping and "..." truncation exist only on `quads`. It goes away in the next minor
+release; see `docs/research/raster-backend.md`.
 
 Text is measured once, by `wowproof.text`: it lays out a font string with
 the real font's advances and kerning at the device pixel size it draws at
@@ -70,8 +78,9 @@ assets.fonts = { dirs = { "MyAddon/Fonts" }, source = gameFonts }
 `settle = function(layout, region)` (optional) runs after layout and before
 painting. It lets the host update state that depends on resolved sizes, such as
 backdrop texture coordinates that the real engine recomputes on
-`OnSizeChanged`. If `rsvg-convert` is installed but fails, the snapshot
-raises an error instead of writing an empty PNG.
+`OnSizeChanged`. If the PNG write fails (ImageMagick on `quads`,
+`rsvg-convert` on `svg`), the snapshot raises an error instead of writing an
+empty PNG.
 
 Snapshot options: `pad`, `scale`, `background`, `debug` (a red border
 around each drawn region and a green dot on each of its anchor points) and
@@ -110,6 +119,7 @@ the adapter's job.
 | `Masks(r)` *(optional)* | the mask textures added to texture `r` (`AddMaskTexture`), in the order they were added; an empty list or nil for none |
 | `NamedColor(name)` *(optional)* | `{ r, g, b, a }` for a `\|cnNAME:` colour code, or nil to keep the current colour |
 | `Line(r)` *(optional)* | nil, or for lines `{ startPoint, endPoint, thickness }`: each end `{ point, relativeTo, x, y }` (`relativeTo` nil for the parent) or nil while unset; `thickness` in the line's units, 1 by default |
+| `Transform(r)` *(optional)* | nil, or the animations playing on `r` as `{ x, y, scaleX, scaleY, origin, rotation, rotationOrigin }`: translation in `r`'s units, scale around `origin` (`{ point, x, y }`, the centre when nil), and `rotation` in radians (counterclockwise) around `rotationOrigin`. Translation and scale move the rects of `r` and its children; rotation turns the quad of `r` itself when it is a texture or line |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
@@ -159,7 +169,8 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   placeholder titled `model: <unit>`; a cleared model draws nothing.
 - **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
 
-Rendering is deterministic: the same scene gives the same SVG.
+Rendering is deterministic: the same scene gives the same quad list (the same
+SVG on `svg`).
 
 ## Blizzard art
 

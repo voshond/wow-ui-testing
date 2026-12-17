@@ -9,7 +9,7 @@ local function Render(source, dir)
 		texture = { file = "Interface\\Source" } })
 	scene.Node("Texture", frame, { width = 8, height = 8, points = { { point = "RIGHT" } },
 		texture = { atlas = "half" } })
-	local proof = Proof.New({ adapter = scene.adapter, outDir = dir, title = "Reproducible", assets = {
+	local proof = Proof.New({ adapter = scene.adapter, outDir = dir, backend = "svg", title = "Reproducible", assets = {
 		textures = function() return source end,
 		atlases = function(name)
 			if name == "half" then return { file = "Interface\\Source", left = 0, right = 0.5, top = 0, bottom = 1 } end
