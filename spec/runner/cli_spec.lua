@@ -53,6 +53,7 @@ describe("wowtest cli", function()
 		assert.equals(0, code, output)
 		assert.is_true(Has(output, "in 2 processes"), output)
 		assert.is_true(Has(output, "(total, wall clock)"), output)
+		assert.is_true(Has(output, "peak MB"), output)
 		assert.is_true(Has(output, "3 passed, 0 failed"), output)
 	end)
 

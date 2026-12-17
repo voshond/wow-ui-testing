@@ -46,7 +46,8 @@ Usage: luajit wowtest/cli.lua [options] [path filters...]
   -t, --test TEXT       only tests whose full name contains TEXT
   --tag NAME            only tests tagged #NAME (in a describe or it name)
   -j, --jobs [N]        spec files in parallel, one process per CPU (or N)
-  --times               also report how long each spec file took
+  --times               also report how long each spec file took (and, with -j,
+                        each worker's peak memory)
   --config FILE         host config (default: wut.config.lua, then tests/wut.config.lua)
 
 Path filters are combined with "or"; -t and --tag narrow further. A run that

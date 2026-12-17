@@ -4,7 +4,7 @@ test its logic offline (LuaJIT or Lua 5.1, the client's Lua semantics).
 
 Widgets are plain tables that keep simple state and record calls. Methods
 without an explicit implementation are accepted and recorded, so code can call
-them, and tests can inspect obj.__calls. Every method call and documented
+them, and tests can inspect obj.__calls (a list of { method, args... }). Every method call and documented
 global function is held to the client API snapshot (wowmock/api.lua):
 undocumented methods, rejected arguments, secrets where the client refuses
 them and protected calls in combat all raise errors.
@@ -62,10 +62,49 @@ local REGION_TYPES = { Texture = true, Line = true, FontString = true, MaskTextu
 
 local registry -- all created objects, reset per Mock.Install()
 
+--[[
+Recorded calls. A widget keeps them in a flat log (obj.__log: method, argument
+count, arguments, ...) until something reads obj.__calls, which turns the log
+into the list of { method, args... } tables; later calls append to that list.
+A table per call costs about three times the memory, and specs read the calls
+of few widgets: a large spec records millions of calls.
+]]
+local function Record(self, name, ...)
+	local calls = rawget(self, "__calls")
+	if calls then
+		calls[#calls + 1] = { name, ... }
+		return
+	end
+	local log = rawget(self, "__log")
+	if not log then
+		log = { n = 0 }
+		rawset(self, "__log", log)
+	end
+	local count, n = select("#", ...), log.n
+	log[n + 1], log[n + 2] = name, count
+	for i = 1, count do log[n + 2 + i] = (select(i, ...)) end
+	log.n = n + 2 + count
+end
+Mock.Record = Record
+
+local function Calls(obj)
+	local calls, log = {}, rawget(obj, "__log")
+	if log then
+		local i = 1
+		while i <= log.n do
+			local count = log[i + 1]
+			calls[#calls + 1] = { log[i], unpack(log, i + 2, i + 1 + count) }
+			i = i + 2 + count
+		end
+		rawset(obj, "__log", nil)
+	end
+	rawset(obj, "__calls", calls)
+	return calls
+end
+
 local function NewObject(objectType, parent, name)
 	local obj = setmetatable({
 		__type = objectType,
-		__calls = {},
 		__state = {
 			shown = true,
 			points = {},
@@ -238,7 +277,7 @@ local function Wrapped(key)
 			if callCounts or msPerCall then CountCall(self, key) end
 			local impl = Methods[key]
 			if impl and not STILL_RECORDED[key] then return impl(self, ...) end
-			self.__calls[#self.__calls + 1] = { key, ... }
+			Record(self, key, ...)
 			if impl then return impl(self, ...) end
 		end
 		wrappers[key] = wrapper
@@ -274,6 +313,7 @@ local function HasMethod(obj, key)
 end
 
 ObjectMT.__index = function(obj, key)
+	if key == "__calls" then return Calls(obj) end
 	if type(key) ~= "string" then return nil end
 	if not Methods[key] then
 		-- Strict objects behave like real frames for unknown keys (nil), for code
@@ -287,10 +327,6 @@ ObjectMT.__index = function(obj, key)
 	-- template's (frame.SetBackdrop) read nil, as in the client.
 	if not HasMethod(obj, key) then return nil end
 	return Wrapped(key)
-end
-
-local function Record(self, name, ...)
-	self.__calls[#self.__calls + 1] = { name, ... }
 end
 
 function Methods:GetObjectType() return self.__type end
@@ -2182,7 +2218,18 @@ local function InstallClientGlobals()
 	_G.ChatEdit_InsertLink = ChatFrameUtil.InsertLink
 end
 
+-- Drops the previous install's named widgets from _G. Each one reaches the
+-- previous UIParent through its parents, so a single leftover name keeps that
+-- whole client (widgets, timers, closures) alive into the next install.
+local function ForgetNamedObjects()
+	for _, obj in ipairs(registry or {}) do
+		local name = rawget(obj, "__state") and obj.__state.name
+		if type(name) == "string" and rawget(_G, name) == obj then _G[name] = nil end
+	end
+end
+
 function Mock.Install()
+	ForgetNamedObjects()
 	-- Client chat belongs to the mock, not the test runner's stdout, with
 	-- raw arguments: print and then Blizzard_PrintHandler's print handler.
 	Mock.messages = {}
@@ -2273,6 +2320,12 @@ function Mock.Install()
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
+	-- Nothing reaches the previous client any more: free it now, so the
+	-- collector's next threshold follows the new client, not the old one.
+	-- LuaJIT's compiled traces keep the widgets and closures they were
+	-- specialised on, so they go first.
+	if rawget(_G, "jit") then jit.flush() end
+	collectgarbage("collect")
 
 	_G.Secret = Mock.Secret
 	_G.issecretvalue = Mock.IsSecret
