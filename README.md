@@ -73,6 +73,37 @@ return {
   [Rendering for agents](#rendering-for-agents).
 - `driver`: what the driver CLI reads, see
   [Driving an addon](#driving-an-addon).
+- `lint`: what `--lint` checks, see [Linting globals](#linting-globals).
+
+### Linting globals
+
+`luajit .wut/wowtest/cli.lua --lint` checks every global the addon's Lua files
+read or write, from LuaJIT's compiled bytecode, and fails on a problem:
+
+```lua
+lint = {
+	include = { "MyAddon" },
+	exclude = { "*/Libs/*" },
+	globals = { "SLASH_MYADDON*", "BINDING_NAME_MYADDON_*" },
+	allow = { "LibStub" },
+	clientdata = { "tests/globals.lua" },
+},
+```
+
+```console
+$ luajit .wut/wowtest/cli.lua --lint
+MyAddon/Core.lua:41: writes the global count
+MyAddon/UI.lua:12: reads the unknown global GameTooltp
+Lint: 9 files, 2 problems
+```
+
+A write is a problem unless the name is the addon's own: a SavedVariable or
+`AddonCompartmentFunc` function of a TOC in `include`, or a `globals` entry. A
+read is a problem unless the client has the name (the API snapshot, Lua's base
+library, a frame Blizzard's XML names, or a global `wowmock` defines), the
+addon writes it, or `allow` lists it. Entries are names, or patterns where `*`
+matches any text. `clientdata` adds the host's GlobalStrings tables
+(`scripts/global_tables.py --scan`). Writes through `_G` are not seen.
 
 ## Using wowmock
 

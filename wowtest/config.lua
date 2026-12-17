@@ -86,6 +86,24 @@ function Config.NormalizeDriver(raw)
 	return { setup = raw.setup }
 end
 
+-- The lint section wowtest --lint reads: the Lua files to check (include
+-- and exclude, as for syntax), the addon's own globals and the allowed
+-- ones (names or "*" patterns), and client data tables (scripts/
+-- global_tables.py --scan) whose strings the addon reads.
+function Config.NormalizeLint(raw)
+	if raw == nil then return nil end
+	if type(raw) ~= "table" then error("config.lint must be a table", 0) end
+	local lint = {
+		include = List(raw.include, "lint.include"),
+		exclude = List(raw.exclude, "lint.exclude"),
+		globals = List(raw.globals, "lint.globals"),
+		allow = List(raw.allow, "lint.allow"),
+		clientdata = List(raw.clientdata, "lint.clientdata"),
+	}
+	if #lint.include == 0 then error("config.lint.include names no file or folder to lint", 0) end
+	return lint
+end
+
 function Config.Normalize(raw)
 	if type(raw) ~= "table" then error("config must return a table", 0) end
 	local specs = {}
@@ -104,6 +122,7 @@ function Config.Normalize(raw)
 		setup = raw.setup,
 		proof = Config.NormalizeProof(raw.proof),
 		driver = Config.NormalizeDriver(raw.driver),
+		lint = Config.NormalizeLint(raw.lint),
 		syntax = { include = List(syntax.include, "syntax.include"), exclude = List(syntax.exclude, "syntax.exclude") },
 	}
 end
@@ -168,13 +187,23 @@ function Config.FindSpecsCommand(config, entry)
 	return "find " .. Quote(entry.dir) .. " -name " .. Quote(config.pattern)
 end
 
+-- The find command for the files of { include, exclude } named `name` ('*.lua').
+local function FindCommand(section, name)
+	local parts = { "find" }
+	for _, root in ipairs(section.include) do parts[#parts + 1] = Quote(root) end
+	parts[#parts + 1] = "-name " .. Quote(name)
+	for _, pattern in ipairs(section.exclude) do parts[#parts + 1] = "-not -path " .. Quote(pattern) end
+	return table.concat(parts, " ")
+end
+
 function Config.SyntaxCommand(config)
 	if #config.syntax.include == 0 then return nil end
-	local parts = { "find" }
-	for _, root in ipairs(config.syntax.include) do parts[#parts + 1] = Quote(root) end
-	parts[#parts + 1] = "-name '*.lua'"
-	for _, pattern in ipairs(config.syntax.exclude) do parts[#parts + 1] = "-not -path " .. Quote(pattern) end
-	return table.concat(parts, " ")
+	return FindCommand(config.syntax, "*.lua")
+end
+
+-- The Lua files and the TOCs (for their SavedVariables) to lint.
+function Config.LintCommands(config)
+	return FindCommand(config.lint, "*.lua"), FindCommand(config.lint, "*.toc")
 end
 
 Config.Quote = Quote
