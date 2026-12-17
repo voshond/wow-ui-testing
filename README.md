@@ -346,12 +346,15 @@ and 2 on a usage or config error. An unknown name prints the scenario list.
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas exports. Generated from it:
+UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
 - `clientdata/atlases/forever-<build>.lua`, an atlas table
   (`scripts/atlas_catalog.py`)
+- `clientdata/globals/forever-<build>.lua`, the GlobalColor table and the
+  GlobalStrings (`scripts/global_tables.py`). `Mock.Install` defines the
+  strings as globals and answers `C_UIColor.GetColors()` from the colours.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock and its fixtures use. Hosts keep their
@@ -359,6 +362,18 @@ own pinned subset, generated from the names their Lua uses:
 
 ```sh
 python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' --output tests/proof/atlases.lua
+```
+
+The game has about 26k GlobalStrings (1.9 MB), so the lib's table keeps only
+the strings wowmock, its fixtures and the Blizzard addons the mock loads use.
+A host generates its own subset the same way and adds it in its spec setup:
+
+```sh
+python3 -B .wut/scripts/global_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/globals.lua
+```
+
+```lua
+require("wowmock.clientdata").Add("tests/globals.lua")
 ```
 
 `bash scripts/update-client-source.sh --sync` checks out the pinned
@@ -371,15 +386,16 @@ the API contract spec then regenerates the snapshot and compares it).
    commit of the pin's branch; `ART_REF=<sha>` also repins the art). It syncs
    `.client-source/forever`, rewrites `clientdata/forever.json`, points
    `wowmock/api.lua` at the new snapshot, regenerates the snapshot and
-   downloads the new build's atlas exports to repin and regenerate the table.
+   downloads the new build's atlas, GlobalStrings and GlobalColor exports to
+   repin and regenerate their tables.
 2. Review the snapshot diff: it is the client API change list. Fix the mock
    where `luajit wowtest/cli.lua -j` now fails.
-3. Remove the previous build's snapshot and atlas table once no addon pins a
+3. Remove the previous build's snapshot, atlas table and globals table once no addon pins a
    lib version that needs them.
 4. Commit and merge. Once the tests pass on `main`, the Release workflow tags
    the next patch version (tag a minor or major version by hand on the commit
    instead when it breaks compatibility). Each addon's Upstream workflow then
-   proposes the bump of its `.wut-version`; regenerate their atlas subsets with
+   proposes the bump of its `.wut-version`; regenerate their atlas and globals subsets with
    `--scan` where needed.
 
 ## License

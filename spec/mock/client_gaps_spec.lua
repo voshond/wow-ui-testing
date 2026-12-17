@@ -180,10 +180,10 @@ describe("wowmock gaps from loading Titan Panel", function()
 	end)
 
 	it("defines the client globals addons read", function()
-		assert.equals("|cff20ff20", GREEN_FONT_COLOR_CODE)
+		assert.equals("|cff19ff19", GREEN_FONT_COLOR_CODE)
 		assert.equals("|cffff2020", RED_FONT_COLOR_CODE)
 		assert.equals("|cff808080", GRAY_FONT_COLOR_CODE)
-		assert.equals("|cffffff9a", LIGHTYELLOW_FONT_COLOR_CODE)
+		assert.equals("|cffffff99", LIGHTYELLOW_FONT_COLOR_CODE)
 		assert.same({ 0.5, 0.5, 0.5 }, { (function(r, g, b) return math.floor(r * 10 + 0.5) / 10,
 			math.floor(g * 10 + 0.5) / 10, math.floor(b * 10 + 0.5) / 10 end)(GRAY_FONT_COLOR:GetRGB()) })
 		local colors = C_UIColor.GetColors()
