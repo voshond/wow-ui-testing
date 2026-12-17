@@ -224,7 +224,6 @@ describe("wowproof pixels and small widgets on wowmock", function()
 			Render(panel)
 			-- 40 units over 8-unit edges repeat 40 / 8 - 2 - 0.0625 times.
 			assert.equals(40 / 8 - 2 - 0.0625, panel.TopEdge.__state.texCoords[2])
-			assert.same({ 0, 0 }, panel.__state.backdropRepeat)
 		end)
 
 		it("keeps mouse state instead of recording the calls", function()

@@ -451,26 +451,21 @@ return function(options)
 		}
 	end
 
-	-- Like the client's OnSizeChanged: every backdrop sets its texture
-	-- coordinates again for the size the layout gives its frame, so the edges
-	-- repeat as they do in game. The frame's own backdropRepeat stays.
+	-- Like the client's OnSizeChanged: every backdrop (Blizzard's
+	-- BackdropTemplateMixin) sets its texture coordinates again for the size
+	-- the layout gives its frame, so the edges repeat as they do in game.
 	function adapter.Settle(layout)
 		local mixin = globals.BackdropTemplateMixin
 		for _, frame in ipairs(objects()) do
-			local state = State(frame)
-			local rect = state and state.backdrop and state.backdropSizeScript and layout:StaticRect(frame)
+			local rect = State(frame) and rawget(frame, "backdropInfo") and layout:StaticRect(frame)
 			local setup = rect and (rawget(frame, "SetupTextureCoordinates") or (mixin and mixin.SetupTextureCoordinates))
 			if setup then
 				local scale = layout:Scale(frame)
 				local width, height = rect.width / scale, rect.height / scale
-				local repeats = state.backdropRepeat
 				setup(setmetatable({
 					GetWidth = function() return width end,
 					GetHeight = function() return height end,
-					GetEffectiveScale = function() return frame:GetEffectiveScale() end,
-					GetEdgeSize = function() return frame:GetEdgeSize() end,
 				}, { __index = frame }))
-				state.backdropRepeat = repeats
 			end
 		end
 	end

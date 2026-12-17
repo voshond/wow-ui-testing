@@ -254,8 +254,13 @@ describe("wowmock gaps from Socialite's proof", function()
 		assert.equals(1110, child:GetTop())
 	end)
 
-	it("builds TooltipBackdropTemplate's NineSlice and colours it like the mixin", function()
-		Mock.atlasInfo["Tooltip-NineSlice-CornerTopLeft"] = { width = 8, height = 8 }
+	it("builds Blizzard's TooltipBackdropTemplate NineSlice and colours it through its mixin", function()
+		for _, atlas in ipairs({ "Tooltip-NineSlice-CornerTopLeft", "Tooltip-NineSlice-CornerTopRight",
+			"Tooltip-NineSlice-CornerBottomLeft", "Tooltip-NineSlice-CornerBottomRight", "_Tooltip-NineSlice-EdgeTop",
+			"_Tooltip-NineSlice-EdgeBottom", "!Tooltip-NineSlice-EdgeLeft", "!Tooltip-NineSlice-EdgeRight",
+			"Tooltip-NineSlice-Center" }) do
+			Mock.atlasInfo[atlas] = { width = 8, height = 8 }
+		end
 		local frame = CreateFrame("Frame", nil, UIParent, "TooltipBackdropTemplate")
 		local nineSlice = frame.NineSlice
 		assert.equals(frame, nineSlice:GetParent())
@@ -289,7 +294,7 @@ describe("wowmock gaps Socialite still stubbed after v0.1.1", function()
 		assert.equals("function", type(Mock.NewObject("Unmodelled").StripTextures))
 	end)
 
-	it("defines TooltipBackdropTemplateMixin and builds the template from it", function()
+	it("defines Blizzard's TooltipBackdropTemplateMixin and builds the template from it", function()
 		assert.equals("table", type(TooltipBackdropTemplateMixin))
 		for _, key in ipairs({ "TooltipBackdropOnLoad", "SetBackdropColor", "GetBackdropColor", "SetBackdropBorderColor",
 			"GetBackdropBorderColor" }) do

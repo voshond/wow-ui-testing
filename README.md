@@ -98,11 +98,27 @@ Mock.Advance(2.5)
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
   unit API that returns secrets (see [Game state](#game-state)). Extensions are kept by name: their `globals`
   are cleared on every install and their steps run before the API is enforced.
+- Every install loads Blizzard's own `Blizzard_SharedXMLBase` and
+  `Blizzard_SharedXML` and their dependencies from the pinned wow-ui-source
+  (`wowmock/blizzard.lua`): `Mixin`, pools, `CallbackRegistry`,
+  `BackdropTemplate`, `NineSlice`, `ColorMixin`, layout frames, scroll boxes,
+  menus, and the button, panel and tooltip templates are the client's code.
+  The first install checks out the pinned commit into the library's
+  `.client-source/forever` (needs `git` and network once); `WUT_CLIENT_SOURCE`
+  names another checkout of that commit instead. It adds about 0.1 seconds
+  per test process. Every client enum, its `Enum.<Name>Meta` and the
+  documented `Constants` tables come from the snapshot. `print` reaches
+  `Mock.messages` through Blizzard's print handler, and
+  `MenuUtil.CreateContextMenu` keeps its description in `Mock.contextMenu`
+  instead of opening a menu.
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
   `Mock.API.UseSnapshot(path)` switches builds.
-- `Mock.RunTimers()` runs every pending `C_Timer.After` callback at once.
+- `Mock.RunTimers()` runs every pending `C_Timer` callback at once
+  (`After`, `NewTimer`, and one tick of each `NewTicker`). Timers Blizzard's
+  own code starts while the mock loads it (`SmoothStatusBar.lua`'s ticker) wait
+  in `Mock.blizzardTimers` instead, which only `Mock.Advance` runs.
   `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
   seconds and runs the timers that came due, the `OnUpdate` scripts of
   visible frames and the animation groups of visible regions on each step.
@@ -400,6 +416,8 @@ require("wowmock.clientdata").Add("tests/globals.lua")
 `bash scripts/update-client-source.sh --sync` checks out the pinned
 wow-ui-source into the gitignored `.client-source/forever` (CI does this, and
 the API contract spec then regenerates the snapshot and compares it).
+`Mock.Install` does the same on its first run when the checkout is missing or
+on another commit.
 
 ## Bumping the client build
 

@@ -19,6 +19,11 @@
   Try changes to it on the fixture:
   `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua panel --tree --debug --at 3`.
 - Generated output (`.proof/`, `.proof-art/`, `.client-source/`) is never committed.
+- `Mock.Install` loads Blizzard_SharedXMLBase and Blizzard_SharedXML from
+  `.client-source/forever` (it syncs it when missing). Don't hand-write a copy
+  of anything those addons define: check `luajit scripts/blizzard-survey.lua`
+  stays at 0 failing files, and add engine stand-ins (C functions, `C_*`
+  namespaces) instead.
 - Client build pins live in `clientdata/<flavor>.json`; bump them only with
   `scripts/update-client-source.sh` (see README, Bumping the client build).
 - Consumers pin commit SHAs; tag releases with semver (`v0.1.0`) for humans and

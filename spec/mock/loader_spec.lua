@@ -43,13 +43,30 @@ describe("wowmock loader", function()
 		assert.is_true(Mock.registeredEvents.PLAYER_LOGIN)
 	end)
 
+	-- Blizzard_SharedXML's SmoothStatusBar.lua keeps a ticker of its own, in
+	-- Mock.blizzardTimers.
 	it("holds C_Timer.After callbacks until a spec runs them", function()
+		assert.equals(1, #Mock.blizzardTimers)
 		Mock.FireEvent("ADDON_LOADED", "SampleAddon")
 		assert.is_nil(ns.timerRan)
 		assert.equals(1, #Mock.timers)
 		Mock.RunTimers()
 		assert.is_true(ns.timerRan)
 		assert.equals(0, #Mock.timers)
+	end)
+
+	it("runs C_Timer tickers until they are cancelled or their iterations are done", function()
+		local ticks, timerRan = 0, false
+		local ticker = C_Timer.NewTicker(1, function() ticks = ticks + 1 end)
+		C_Timer.NewTicker(1, function() ticks = ticks + 100 end, 2)
+		C_Timer.NewTimer(2, function() timerRan = true end)
+		Mock.Advance(3)
+		assert.equals(203, ticks)
+		assert.is_true(timerRan)
+		ticker:Cancel()
+		assert.is_true(ticker:IsCancelled())
+		Mock.Advance(2)
+		assert.equals(203, ticks)
 	end)
 
 	it("advances the clock, running due timers and visible frames' OnUpdate", function()

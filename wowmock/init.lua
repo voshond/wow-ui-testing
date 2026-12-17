@@ -280,7 +280,6 @@ function Methods:GetRotation() return self.__state.rotation or 0, self.__state.r
 function Methods:GetFrameRef(label) return self.__state.frameRefs and self.__state.frameRefs[label] end
 
 function Methods:SetScript(name, fn)
-	if name == "OnSizeChanged" then self.__state.backdropSizeScript = false end
 	self.__state.scripts[name] = fn
 end
 function Methods:GetScript(name) return self.__state.scripts[name] end
@@ -378,10 +377,6 @@ local function Resize(self, width, height)
 	local changed = s.width ~= width or s.height ~= height
 	s.width, s.height = width, height
 	if not changed or Mock.HasLayoutAspect(self) then return end
-	if s.backdropSizeScript and s.backdrop then
-		local setup = rawget(self, "SetupTextureCoordinates") or BackdropTemplateMixin.SetupTextureCoordinates
-		setup(self)
-	end
 	if s.scripts.OnSizeChanged then
 		s.scripts.OnSizeChanged(self, width, height)
 	end
@@ -476,10 +471,11 @@ function Methods:SetThickness(thickness) self.__state.thickness = thickness end
 function Methods:GetThickness() return self.__state.thickness or 1 end
 function Methods:ClearAllPoints() self.__state.points, self.__state.startPoint, self.__state.endPoint = {}, nil, nil end
 function Methods:GetNumPoints() return #self.__state.points end
+-- Like the client, an anchor without a relative region is on the parent.
 function Methods:GetPoint(index)
 	local p = self.__state.points[index or 1]
 	if p then
-		return p[1], p[2], p[3], p[4], p[5]
+		return p[1], p[2] or self.__state.parent, p[3], p[4], p[5]
 	end
 end
 -- Test helper: the anchor entry for a given point name.
@@ -810,6 +806,10 @@ function Methods:SetVertexColor(r, g, b, a)
 	self.__state.vertexColor = { r, g, b, a }
 	self.__state.gradient = nil
 end
+function Methods:GetVertexColor()
+	local color = self.__state.vertexColor or {}
+	return color[1] or 1, color[2] or 1, color[3] or 1, color[4] or 1
+end
 function Methods:SetColorTexture(r, g, b, a) self.__state.colorTexture = { r, g, b, a } end
 -- Like the client, the texture then reports the atlas's file and drops
 -- earlier texture coordinates: the atlas brings its own sub-rectangle.
@@ -992,112 +992,6 @@ function Methods:SetShadowColor(r, g, b, a) self.__state.shadowColor = { r, g, b
 function Methods:GetShadowColor()
 	local color = self.__state.shadowColor or FontObjectState(self).shadowColor or { 0, 0, 0, 1 }
 	return color[1], color[2], color[3], color[4]
-end
-
--- Backdrop (BackdropTemplate)
-local borderPieces = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
-	"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }
-
-local NINE_SLICE = {
-	{ name = "TopLeftCorner", point = "TOPLEFT" },
-	{ name = "TopRightCorner", point = "TOPRIGHT" },
-	{ name = "BottomLeftCorner", point = "BOTTOMLEFT" },
-	{ name = "BottomRightCorner", point = "BOTTOMRIGHT" },
-	{ name = "TopEdge", point = "TOPLEFT", relativePoint = "TOPRIGHT", between = { "TopLeftCorner", "TopRightCorner" } },
-	{ name = "BottomEdge", point = "BOTTOMLEFT", relativePoint = "BOTTOMRIGHT", between = { "BottomLeftCorner", "BottomRightCorner" } },
-	{ name = "LeftEdge", point = "TOPLEFT", relativePoint = "BOTTOMLEFT", between = { "TopLeftCorner", "BottomLeftCorner" } },
-	{ name = "RightEdge", point = "TOPRIGHT", relativePoint = "BOTTOMRIGHT", between = { "TopRightCorner", "BottomRightCorner" } },
-	{ name = "Center" },
-}
-local BACKDROP_COORD_START = 0.0625
-local BACKDROP_COORD_END = 1 - BACKDROP_COORD_START
-local BACKDROP_UV_ORDER = { "ULx", "ULy", "LLx", "LLy", "URx", "URy", "LRx", "LRy" }
-local BACKDROP_UVS = {
-	TopLeftCorner = { ULx = 0.5078125, ULy = BACKDROP_COORD_START, LLx = 0.5078125, LLy = BACKDROP_COORD_END,
-		URx = 0.6171875, URy = BACKDROP_COORD_START, LRx = 0.6171875, LRy = BACKDROP_COORD_END },
-	TopRightCorner = { ULx = 0.6328125, ULy = BACKDROP_COORD_START, LLx = 0.6328125, LLy = BACKDROP_COORD_END,
-		URx = 0.7421875, URy = BACKDROP_COORD_START, LRx = 0.7421875, LRy = BACKDROP_COORD_END },
-	BottomLeftCorner = { ULx = 0.7578125, ULy = BACKDROP_COORD_START, LLx = 0.7578125, LLy = BACKDROP_COORD_END,
-		URx = 0.8671875, URy = BACKDROP_COORD_START, LRx = 0.8671875, LRy = BACKDROP_COORD_END },
-	BottomRightCorner = { ULx = 0.8828125, ULy = BACKDROP_COORD_START, LLx = 0.8828125, LLy = BACKDROP_COORD_END,
-		URx = 0.9921875, URy = BACKDROP_COORD_START, LRx = 0.9921875, LRy = BACKDROP_COORD_END },
-	TopEdge = { ULx = 0.2578125, ULy = "repeatX", LLx = 0.3671875, LLy = "repeatX",
-		URx = 0.2578125, URy = BACKDROP_COORD_START, LRx = 0.3671875, LRy = BACKDROP_COORD_START },
-	BottomEdge = { ULx = 0.3828125, ULy = "repeatX", LLx = 0.4921875, LLy = "repeatX",
-		URx = 0.3828125, URy = BACKDROP_COORD_START, LRx = 0.4921875, LRy = BACKDROP_COORD_START },
-	LeftEdge = { ULx = 0.0078125, ULy = BACKDROP_COORD_START, LLx = 0.0078125, LLy = "repeatY",
-		URx = 0.1171875, URy = BACKDROP_COORD_START, LRx = 0.1171875, LRy = "repeatY" },
-	RightEdge = { ULx = 0.1328125, ULy = BACKDROP_COORD_START, LLx = 0.1328125, LLy = "repeatY",
-		URx = 0.2421875, URy = BACKDROP_COORD_START, LRx = 0.2421875, LRy = "repeatY" },
-	Center = { ULx = 0, ULy = 0, LLx = 0, LLy = "repeatY", URx = "repeatX", URy = 0, LRx = "repeatX", LRy = "repeatY" },
-}
-local CORNER_SIZE = { TopLeftCorner = "both", TopRightCorner = "both", BottomLeftCorner = "both",
-	BottomRightCorner = "both", TopEdge = "height", BottomEdge = "height", LeftEdge = "width", RightEdge = "width" }
-
-function Methods:SetBackdrop(info)
-	if not info or not (info.edgeFile or info.bgFile) then self:ClearBackdrop(); return end
-	-- BackdropTemplateMixin:SetBackdrop ignores the info table it already holds.
-	if self.__state.backdrop == info then return end
-	self.__state.backdrop = info
-	local edgeSize = self:GetEdgeSize()
-	local x, y, x1, y1 = 0, 0, 0, 0
-	if info.bgFile then
-		local insets = info.insets or {}
-		x, y = -edgeSize + (insets.left or 0), edgeSize - (insets.top or 0)
-		x1, y1 = edgeSize - (insets.right or 0), -edgeSize + (insets.bottom or 0)
-	end
-	local pieces = self.__state.backdropPieces or {}
-	self.__state.backdropPieces = pieces
-	for _, setup in ipairs(NINE_SLICE) do
-		local center = setup.name == "Center"
-		local piece = rawget(self, setup.name) or self:CreateTexture(nil, center and "BACKGROUND" or "BORDER")
-		self[setup.name], pieces[setup.name] = piece, piece
-		piece:ClearAllPoints()
-		if center then
-			piece:SetPoint("TOPLEFT", pieces.TopLeftCorner, "BOTTOMRIGHT", x, y)
-			piece:SetPoint("BOTTOMRIGHT", pieces.BottomRightCorner, "TOPLEFT", x1, y1)
-			piece:SetTexture(info.bgFile)
-			piece:SetSize(0, 0)
-		else
-			if setup.between then
-				piece:SetPoint(setup.point, pieces[setup.between[1]], setup.relativePoint)
-				piece:SetPoint(setup.relativePoint, pieces[setup.between[2]], setup.point)
-			else
-				piece:SetPoint(setup.point, self, setup.point)
-			end
-			piece:SetTexture(info.edgeFile)
-			local size = CORNER_SIZE[setup.name]
-			piece:SetSize((size == "both" or size == "width") and edgeSize or 0, (size == "both" or size == "height") and edgeSize or 0)
-		end
-	end
-	self:SetBackdropColor(1, 1, 1, 1)
-	self:SetBackdropBorderColor(1, 1, 1, 1)
-	local setupTextureCoordinates = rawget(self, "SetupTextureCoordinates") or BackdropTemplateMixin.SetupTextureCoordinates
-	setupTextureCoordinates(self)
-end
-function Methods:GetBackdrop() return self.__state.backdrop end
-function Methods:GetEdgeSize()
-	local size = self.__state.backdrop.edgeSize
-	return size and size > 0 and size or 39
-end
-function Methods:ClearBackdrop()
-	self.__state.backdrop = nil
-	for _, setup in ipairs(NINE_SLICE) do
-		local texture = rawget(self, setup.name)
-		if texture then texture:SetTexture(nil) end
-	end
-end
-function Methods:SetBackdropColor(r, g, b, a)
-	self.__state.backdropColor = { r, g, b, a }
-	local center = rawget(self, "Center")
-	if center then center:SetVertexColor(r, g, b, a) end
-end
-function Methods:SetBackdropBorderColor(r, g, b, a)
-	self.__state.backdropBorderColor = { r, g, b, a }
-	for _, key in ipairs(borderPieces) do
-		local texture = rawget(self, key)
-		if texture then texture:SetVertexColor(r, g, b, a) end
-	end
 end
 
 -- Cooldown: what wowproof draws (its adapter's Cooldown). Start and duration
@@ -1418,21 +1312,10 @@ end
 
 -- Other API ---------------------------------------------------------------------
 
--- ColorMixin: methods live on the metatable, so colour globals hold only data.
-local ColorMixin = {}
-function ColorMixin:GetRGB() return self.r, self.g, self.b end
-function ColorMixin:GetRGBA() return self.r, self.g, self.b, self.a end
-function ColorMixin:SetRGBA(nr, ng, nb, na) self.r, self.g, self.b, self.a = nr, ng, nb, na or 1 end
-function ColorMixin:GenerateHexColor()
-	local function Byte(value) return math.floor(value * 255 + 0.5) end
-	return string.format("ff%02x%02x%02x", Byte(self.r), Byte(self.g), Byte(self.b))
-end
-function ColorMixin:GenerateHexColorMarkup() return "|c" .. self:GenerateHexColor() end
-function ColorMixin:WrapTextInColorCode(text) return self:GenerateHexColorMarkup() .. text .. "|r" end
-local ColorMT = { __index = ColorMixin }
-
+-- A colour from Blizzard_SharedXMLBase's CreateColor (its ColorMixin), which
+-- Mock.Install loads.
 local function NewColor(r, g, b, a)
-	return setmetatable({ r = r, g = g, b = b, a = a or 1 }, ColorMT)
+	return CreateColor(r, g, b, a or 1)
 end
 
 -- Global aliases of the Lua libraries: Blizzard_SharedXMLBase/Compat.lua's
@@ -1440,7 +1323,7 @@ end
 local LUA_ALIASES = {
 	abs = math.abs, ceil = math.ceil, floor = math.floor, max = math.max, min = math.min, mod = math.fmod,
 	sqrt = math.sqrt, random = math.random,
-	format = string.format, gmatch = string.gmatch, gsub = string.gsub, strbyte = string.byte,
+	gmatch = string.gmatch, gsub = string.gsub, strbyte = string.byte,
 	strchar = string.char, strfind = string.find, strlen = string.len, strlower = string.lower,
 	strmatch = string.match, strrep = string.rep, strrev = string.reverse, strsub = string.sub,
 	strupper = string.upper,
@@ -1460,12 +1343,6 @@ local function StrSplit(delimiters, text, pieces)
 	end
 	parts[#parts + 1] = text:sub(start)
 	return unpack(parts, 1, #parts)
-end
-
-local function ToStringAll(...)
-	local strings = {}
-	for i = 1, select("#", ...) do strings[i] = tostring((select(i, ...))) end
-	return unpack(strings, 1, select("#", ...))
 end
 
 -- hooksecurefunc([owner,] name, hook): `hook` runs after the original with
@@ -1688,13 +1565,15 @@ function Mock.RunTimers()
 end
 
 local function RunDueTimers()
-	local due, waiting = {}, {}
-	for _, timer in ipairs(Mock.timers) do
-		local list = timer.due <= Mock.time and due or waiting
-		list[#list + 1] = timer
+	for _, key in ipairs({ "blizzardTimers", "timers" }) do
+		local due, waiting = {}, {}
+		for _, timer in ipairs(Mock[key]) do
+			local list = timer.due <= Mock.time and due or waiting
+			list[#list + 1] = timer
+		end
+		Mock[key] = waiting
+		for _, timer in ipairs(due) do timer.callback() end
 	end
-	Mock.timers = waiting
-	for _, timer in ipairs(due) do timer.callback() end
 end
 
 local function ShownChain(obj)
@@ -1752,7 +1631,6 @@ function Mock.NewFrame(frameType, name, parent, template)
 	obj.__state.template = template
 	if template and template:find("Secure", 1, true) then obj.__state.protected = true end
 	if template and template:find(LAYOUT_ASPECT_TEMPLATE, 1, true) then obj.__state.layoutAspect = true end
-	if template and template:find("BackdropTemplate", 1, true) then obj.__state.backdropSizeScript = true end
 	if parent and parent == rawget(_G, "Minimap") then rawset(obj, "__strict", true) end
 	if frameType == "AuraContainer" then
 		assert(not InCombatLockdown(), "Native aura containers cannot be created in combat")
@@ -1809,6 +1687,40 @@ local function HexColor(hex)
 	return NewColor(Channel(1), Channel(3), Channel(5))
 end
 
+-- Enums the client has outside its API documentation (retail's values).
+local UNDOCUMENTED_ENUMS = {
+	GameMode = { Standard = 0, Plunderstorm = 1, WoWHack = 2 },
+	StoreError = { InvalidPaymentMethod = 0, PaymentFailed = 1, WrongCurrency = 2, BattlepayDisabled = 3,
+		InsufficientBalance = 4, Other = 5, AlreadyOwned = 6, ParentalControlsNoPurchase = 7, PurchaseDenied = 8,
+		ConsumableTokenOwned = 9, TooManyTokens = 10, ItemUnavailable = 11, ClientRestricted = 12 },
+}
+
+-- Constants tables only the glue screens' docs have. The store front IDs are
+-- stand-ins, not the client's: GameRulesUtil only needs them distinct.
+local UNDOCUMENTED_CONSTANTS = {
+	AccountStoreConsts = { PlunderstormStoreFrontID = 1, WowhackStoreFrontID = 2 },
+}
+
+local function Copy(values)
+	local copy = {}
+	for key, value in pairs(values) do copy[key] = value end
+	return copy
+end
+
+-- Every client enum and its Enum.<Name>Meta (MinValue, MaxValue, NumValues),
+-- and the Constants tables, from the API snapshot.
+local function InstallEnums()
+	local snapshot = API.Snapshot()
+	_G.Enum, _G.Constants = {}, {}
+	for name, values in pairs(snapshot.enums) do
+		Enum[name] = Copy(values)
+		if snapshot.enumMeta and snapshot.enumMeta[name] then Enum[name .. "Meta"] = Copy(snapshot.enumMeta[name]) end
+	end
+	for name, values in pairs(UNDOCUMENTED_ENUMS) do Enum[name] = Enum[name] or Copy(values) end
+	for name, values in pairs(snapshot.constants or {}) do Constants[name] = Copy(values) end
+	for name, values in pairs(UNDOCUMENTED_CONSTANTS) do Constants[name] = Constants[name] or Copy(values) end
+end
+
 -- Client globals nearly every addon (and Titan Panel) reads: the logged-in
 -- player, money and zone, screen size, chat, popups, the classic dropdown
 -- menu and the menu manager. Mock.player* fields drive the player answers.
@@ -1835,15 +1747,23 @@ local function InstallClientGlobals()
 			if class then return { className = class[1], classFile = class[2], classID = classID } end
 		end,
 	}
-	-- Blizzard_SharedXML/ClassColors.lua and Blizzard_FrameXMLBase/Constants.lua.
-	_G.RAID_CLASS_COLORS, _G.LOCALIZED_CLASS_NAMES_MALE, _G.LOCALIZED_CLASS_NAMES_FEMALE = {}, {}, {}
+	-- Blizzard_FrameXMLBase/Constants.lua. Blizzard_SharedXML/ClassColors.lua
+	-- builds RAID_CLASS_COLORS from C_ClassColor.
+	_G.LOCALIZED_CLASS_NAMES_MALE, _G.LOCALIZED_CLASS_NAMES_FEMALE = {}, {}
 	for _, class in pairs(CLASSES) do
-		local color = HexColor(class[3])
-		color.colorStr = color:GenerateHexColor()
-		RAID_CLASS_COLORS[class[2]] = color
 		LOCALIZED_CLASS_NAMES_MALE[class[2]] = class[1]
 		LOCALIZED_CLASS_NAMES_FEMALE[class[2]] = class[1]
 	end
+	_G.C_ClassColor = {
+		GetClassColor = function(token)
+			assert(type(token) == "string" or Mock.IsSecret(token), "C_ClassColor.GetClassColor requires a class token")
+			-- Native engine oracle: addon Lua must never unwrap a secret token.
+			local key = Mock.IsSecret(token) and token.secretValue or token
+			for _, class in pairs(CLASSES) do
+				if class[2] == key then return HexColor(class[3]) end
+			end
+		end,
+	}
 	Mock.level, Mock.money, Mock.zone, Mock.subZone = 60, 0, "Stormwind City", ""
 	-- Mock.xp / Mock.xpMax, Mock.resting and Mock.inPetBattle drive the
 	-- experience and pet battle answers (Titan's XP and bar setup reads them).
@@ -1870,29 +1790,14 @@ local function InstallClientGlobals()
 	-- AceGUI's edit boxes hooksecurefunc.
 	_G.ChatFrameUtil = { DisplayTimePlayed = noop, InsertLink = function() return false end }
 	_G.ChatEdit_InsertLink = ChatFrameUtil.InsertLink
-	_G.GameTooltip = NewObject("GameTooltip", UIParent, "GameTooltip")
-	-- Blizzard_UIDropDownMenu: the classic dropdown, never open.
-	_G.UIDROPDOWNMENU_MAXLEVELS = 3
-	_G.UIDROPDOWNMENU_SHOW_TIME = 2
-	_G.DropDownList1 = NewObject("Button", UIParent, "DropDownList1")
-	DropDownList1.__state.shown = false
-	for _, name in ipairs({ "UIDropDownMenu_CreateFrames", "UIDropDownMenu_OnUpdate", "UIDropDownMenu_Initialize",
-		"UIDropDownMenu_AddButton", "UIDropDownMenu_AddSeparator", "UIDropDownMenu_AddSpace",
-		"ToggleDropDownMenu", "CloseDropDownMenus" }) do
-		_G[name] = noop
-	end
-	-- Blizzard_Menu: no menu is ever open.
-	local manager = { IsAnyMenuOpen = function() return false end, CloseMenus = noop }
-	_G.Menu = { GetManager = function() return manager end }
 end
 
 function Mock.Install()
-	-- Client chat belongs to the mock, not the test runner's stdout.
+	-- Client chat belongs to the mock, not the test runner's stdout, with
+	-- raw arguments: print and then Blizzard_PrintHandler's print handler.
 	Mock.messages = {}
-	_G.print = function(...)
-		Mock.messages[#Mock.messages + 1] = { ... }
-	end
-	_G.C_ClassColor = nil
+	local function Chat(...) Mock.messages[#Mock.messages + 1] = { ... } end
+	_G.print = Chat
 	registry = {}
 	Mock.objects = registry
 	Mock.time = 100
@@ -1905,12 +1810,39 @@ function Mock.Install()
 	Mock.ranges = {}
 	Mock.spellRanges = {}
 	Mock.registeredEvents = {}
-	-- C_Timer.After callbacks wait until a spec runs them (Mock.RunTimers).
-	Mock.timers = {}
-	_G.C_Timer = { After = function(seconds, callback)
-		assert(type(seconds) == "number" and type(callback) == "function", "C_Timer.After(seconds, callback)")
-		Mock.timers[#Mock.timers + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
-	end }
+	-- C_Timer callbacks wait until a spec runs them (Mock.RunTimers) or the
+	-- clock reaches them (Mock.Advance). A ticker schedules its next tick when
+	-- one runs. Timers Blizzard's own code starts while Mock.Install loads it
+	-- (SmoothStatusBar's ticker) stay in Mock.blizzardTimers, which only
+	-- Mock.Advance runs, so Mock.timers holds the addon's alone.
+	Mock.timers, Mock.blizzardTimers = {}, {}
+	local function TimerList() return Mock.loadingBlizzard and "blizzardTimers" or "timers" end
+	local function Schedule(seconds, callback, key)
+		local list = Mock[key or TimerList()]
+		list[#list + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
+	end
+	local function NewTicker(seconds, callback, iterations)
+		local list = TimerList()
+		local handle, ticks = { cancelled = false }, 0
+		function handle:Cancel() self.cancelled = true end
+		function handle:IsCancelled() return self.cancelled end
+		local function Tick()
+			if handle.cancelled then return end
+			ticks = ticks + 1
+			if not iterations or ticks < iterations then Schedule(seconds, Tick, list) else handle.cancelled = true end
+			callback(handle)
+		end
+		Schedule(seconds, Tick, list)
+		return handle
+	end
+	_G.C_Timer = {
+		After = function(seconds, callback)
+			assert(type(seconds) == "number" and type(callback) == "function", "C_Timer.After(seconds, callback)")
+			Schedule(seconds, callback)
+		end,
+		NewTicker = NewTicker,
+		NewTimer = function(seconds, callback) return NewTicker(seconds, callback, 1) end,
+	}
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
 	Mock.aurasSecret = false
 	-- A spec's own role for every unit; the default reads the state.
@@ -1921,6 +1853,7 @@ function Mock.Install()
 	-- function(frame) building the template's content into `frame`.
 	Mock.templates = {}
 	Mock.xmlTemplates = {}
+	Mock.animationTemplates = {}
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
@@ -1958,28 +1891,12 @@ function Mock.Install()
 	-- makes every DB colour <baseTag> and <baseTag>_CODE.
 	for name, text in pairs(ClientData.Strings()) do _G[name] = text end
 	_G.C_UIColor = { GetColors = ClientData.Colors }
-	for _, dbColor in ipairs(C_UIColor.GetColors()) do
-		local color = NewColor(dbColor.color.r, dbColor.color.g, dbColor.color.b, dbColor.color.a)
-		_G[dbColor.baseTag] = color
-		_G[dbColor.baseTag .. "_CODE"] = color:GenerateHexColorMarkup()
-	end
-	_G.FONT_COLOR_CODE_CLOSE = "|r"
 	_G.WorldFrame = NewObject("Frame", nil, "WorldFrame")
 	_G.UIParent = NewObject("Frame", nil, "UIParent")
 	_G.Minimap = NewObject("Frame", UIParent, "Minimap")
 	Minimap:SetSize(140, 140)
-	Mock.contextMenu = nil
-	_G.MenuUtil = {
-		CreateContextMenu = function(owner, generator)
-			local menu = NewObject("MenuDescription")
-			generator(owner, menu)
-			Mock.contextMenu = { owner = owner, menu = menu }
-			return menu
-		end,
-	}
 	_G.UISpecialFrames = {}
 	_G.SlashCmdList = {}
-	_G.CreateColor = NewColor
 	_G.GetTime = function() return Mock.time end
 	-- The last frame's length: Mock.Advance's step, 0 before the first.
 	Mock.tickTime = 0
@@ -2090,7 +2007,6 @@ function Mock.Install()
 	-- Mock.macros: { account = { { name, icon, body }, ... }, character = { ... } }.
 	-- Character macros start after MAX_ACCOUNT_MACROS, as in the client.
 	Mock.macros, Mock.macroFrameOpened = { account = {}, character = {} }, 0
-	_G.Constants = { MacroConsts = { MAX_ACCOUNT_MACROS = 120, MAX_CHARACTER_MACROS = 30 } }
 	_G.GetNumMacros = function() return #Mock.macros.account, #Mock.macros.character end
 	_G.GetMacroInfo = function(index)
 		local macro = index > 120 and Mock.macros.character[index - 120] or Mock.macros.account[index]
@@ -2180,16 +2096,29 @@ function Mock.Install()
 			frame:SetAttribute("statehidden", not exists and true or nil)
 		end
 	end
-	_G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+	-- The client's string library has trim, split and join; Compat.lua's
+	-- strtrim aliases string.trim. trim takes the characters to strip
+	-- (default whitespace).
+	string.trim = function(s, chars)
+		local class = chars and "[" .. chars:gsub("[%]%^%-%%]", "%%%0") .. "]" or "%s"
+		return (s:gsub("^" .. class .. "+", ""):gsub(class .. "+$", ""))
+	end
+	string.split = StrSplit
+	string.join = function(delimiter, ...) return table.concat({ ... }, delimiter) end
+	_G.strtrim = string.trim
 	_G.strlenutf8 = function(s) return #s end
 	_G.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
-	-- The client's table library has it too.
+	-- The client's table library has it too, and counts any table's keys.
 	table.wipe = _G.wipe
+	table.count = function(t)
+		local count = 0
+		for _ in pairs(t) do count = count + 1 end
+		return count
+	end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
 	_G.strsplit = StrSplit
-	_G.strjoin = function(delimiter, ...) return table.concat({ ... }, delimiter) end
+	_G.strjoin = string.join
 	_G.strconcat = function(...) return table.concat({ ... }) end
-	_G.tostringall = ToStringAll
 	_G.hooksecurefunc = HookSecureFunc
 	_G.securecall = function(fn, ...)
 		if type(fn) == "string" then fn = _G[fn] end
@@ -2197,12 +2126,17 @@ function Mock.Install()
 	end
 	_G.securecallfunction = function(fn, ...) return fn(...) end
 	_G.issecure = function() return untainted > 0 end
-	-- Sounds played, in order: { soundKitID, channel }.
+	-- Sounds played, in order: { soundKitID, channel }. Blizzard_SharedXML's
+	-- Sound.lua makes PlaySound the same function.
 	Mock.sounds = {}
-	_G.PlaySound = function(soundKitID, channel)
-		Mock.sounds[#Mock.sounds + 1] = { soundKitID, channel }
-		return true, #Mock.sounds
-	end
+	_G.C_Sound = {
+		PlaySound = function(soundKitID, channel)
+			Mock.sounds[#Mock.sounds + 1] = { soundKitID, channel }
+			return true, #Mock.sounds
+		end,
+		IsPlaying = function() return false end,
+	}
+	_G.PlaySound = C_Sound.PlaySound
 	Mock.cursor = { x = 0, y = 0 }
 	_G.GetCursorPosition = function() return Mock.cursor.x, Mock.cursor.y end
 	_G.geterrorhandler = function() return error end
@@ -2213,99 +2147,6 @@ function Mock.Install()
 	Mock.inCombat = false
 	_G.FAILED = "Failed"
 
-	_G.AnchorUtil = {
-		FlowLayoutAxis = { Horizontal = 0, Vertical = 1 },
-		FlowDirection = { Left = -1, Right = 1, Up = 1, Down = -1 },
-		CreateFlowLayout = function()
-			local flow = {}
-			function flow:SetLayoutAxis(axis) self.axis = axis end
-			function flow:SetAnchorPoint(anchor) self.anchor = anchor end
-			function flow:SetGrowthDirection(x, y) self.x, self.y = x, y end
-			function flow:SetMaximumLineSize(size) self.lineSize = size end
-			-- Blizzard_SharedXMLBase AnchorUtil.ApplyFlowLayout without padding:
-			-- groups share lines, cells keep their own sizes, and a line is as
-			-- deep as its largest cell.
-			function flow:Apply(container, groups)
-				local vertical = self.axis == 1
-				local primaryDirection, crossDirection = vertical and self.y or self.x, vertical and self.x or self.y
-				local cursorPrimary, cursorCross, linePrimary, lineCross = 0, 0, 0, 0
-				local layoutPrimary, layoutCross, placed = 0, 0, false
-				local function NextLine(gap)
-					cursorPrimary = 0
-					cursorCross = cursorCross + (lineCross + gap) * crossDirection
-					linePrimary, lineCross = 0, 0
-				end
-				for _, group in ipairs(groups) do
-					local elements = type(group.elements) == "function" and group.elements() or group.elements
-					local spacing, lineSpacing = group.elementSpacing or 0, group.lineSpacing or 0
-					local groupSpacing, groupLineSpacing = group.groupSpacing or 0, group.groupLineSpacing or lineSpacing
-					if placed and #elements > 0 then
-						if group.forceNewLine then
-							NextLine(groupLineSpacing)
-						elseif groupSpacing > 0 then
-							if linePrimary > 0 and linePrimary + groupSpacing > self.lineSize then
-								NextLine(groupLineSpacing)
-							else
-								cursorPrimary = cursorPrimary + groupSpacing * primaryDirection
-								linePrimary = linePrimary + groupSpacing
-							end
-						end
-					end
-					for _, element in ipairs(elements) do
-						local width, height = element:GetSize()
-						local primary, cross = vertical and height or width, vertical and width or height
-						local nextPrimary = linePrimary > 0 and linePrimary + primary or primary
-						if linePrimary > 0 and nextPrimary > self.lineSize then
-							NextLine(lineSpacing)
-							nextPrimary = primary
-						end
-						element:ClearAllPoints()
-						element:SetPoint(self.anchor, container, self.anchor,
-							vertical and cursorCross or cursorPrimary, vertical and cursorPrimary or cursorCross)
-						cursorPrimary = cursorPrimary + (primary + spacing) * primaryDirection
-						linePrimary = nextPrimary + spacing
-						lineCross = math.max(lineCross, cross)
-						layoutPrimary = math.max(layoutPrimary, linePrimary - spacing)
-						layoutCross = math.max(layoutCross, math.abs(cursorCross) + cross)
-						placed = true
-					end
-				end
-				container:SetSize(math.max(vertical and layoutCross or layoutPrimary, 1),
-					math.max(vertical and layoutPrimary or layoutCross, 1))
-			end
-			return flow
-		end,
-	}
-	-- Blizzard_SharedXML/Backdrop.lua: UV setup is Lua arithmetic on the
-	-- frame's dimensions, so secret sizes fail here as in the client.
-	_G.BackdropTemplateMixin = {
-		SetupTextureCoordinates = function(self)
-			local edgeSize, scale = self:GetEdgeSize(), self:GetEffectiveScale()
-			local width, height = self:GetWidth(), self:GetHeight()
-			self.__state.backdropRepeat = {
-				math.max(0, width / edgeSize * scale - 2),
-				math.max(0, height / edgeSize * scale - 2),
-			}
-			local edgeX = math.max(0, width / edgeSize * scale - 2 - BACKDROP_COORD_START)
-			local edgeY = math.max(0, height / edgeSize * scale - 2 - BACKDROP_COORD_START)
-			local info = self.__state.backdrop
-			for name, piece in pairs(self.__state.backdropPieces or {}) do
-				local repeatX, repeatY = edgeX, edgeY
-				if name == "Center" then
-					repeatX, repeatY = 1, 1
-					local divisor = info and info.tile and (info.tileSize ~= 0 and info.tileSize or edgeSize)
-					if divisor and divisor ~= 0 then repeatX, repeatY = width / divisor * scale, height / divisor * scale end
-				end
-				local coords = {}
-				for index, key in ipairs(BACKDROP_UV_ORDER) do
-					local value = BACKDROP_UVS[name][key]
-					if value == "repeatX" then value = repeatX elseif value == "repeatY" then value = repeatY end
-					coords[index] = value
-				end
-				piece:SetTexCoord(unpack(coords))
-			end
-		end,
-	}
 	_G.AuraUtil = {
 		GetAuraBorderColor = function(kind)
 			local colors = { Magic = { 0.2, 0.6, 1 }, Curse = { 0.6, 0, 1 }, Disease = { 0.6, 0.4, 0 }, Poison = { 0, 0.6, 0 } }
@@ -2315,19 +2156,7 @@ function Mock.Install()
 	-- Blizzard_AuraContainerShared.lua publishes these global enum tables.
 	_G.AuraContainerSortMethod = { Default = 0, UnitFrameDebuff = 2, ExpirationOnly = 5 }
 	_G.AuraContainerSortDirection = { Normal = 0 }
-	-- The client's values, from the API snapshot.
-	_G.Enum = {}
-	for _, name in ipairs({ "LFGRole", "CustomAuraButtonDispelTypeTextureStyle", "StatusBarInterpolation",
-		"UnitDamageAbsorbClampMode", "UnitMaximumHealthMode", "UnitIncomingHealClampMode", "StatusBarTimerDirection",
-		"StatusBarFillStyle",
-		"SecondsFormatterAbbreviation", "SecondsFormatterInterval", "SecondsFormatterRounding",
-		"SecondsFormatterIntervalWhitespace", "AddOnProfilerMetric", "PowerType", "CompressionMethod",
-		"CompressionLevel", "LuaCurveType", "PlayerSwingType", "RelativeContentDifficulty", "UITextureSliceMode",
-		"DamageMeterSessionType", "DamageMeterType" }) do
-		local values = assert(API.Snapshot().enums[name], "Enum." .. name .. " is not a client enum")
-		_G.Enum[name] = {}
-		for field, value in pairs(values) do _G.Enum[name][field] = value end
-	end
+	InstallEnums()
 	Mock.loadedAddons, Mock.addonMemory, Mock.profilerMetrics = {}, {}, {}
 	Mock.profilerEnabled, Mock.memoryUpdates = false, 0
 	_G.UpdateAddOnMemoryUsage = function() Mock.memoryUpdates = Mock.memoryUpdates + 1 end
@@ -2461,6 +2290,10 @@ function Mock.Install()
 		end,
 	}
 	_G.C_ColorUtil = {
+		WrapTextInColor = function(text, color)
+			if AnySecret(text, color.r, color.g, color.b) then return Mock.Secret("colored") end
+			return color:GenerateHexColorMarkup() .. text .. "|r"
+		end,
 		-- ARGB hex with alpha forced to ff.
 		GenerateTextColorCode = function(color)
 			if AnySecret(color.r, color.g, color.b) then return Mock.Secret("colorcode") end
@@ -2487,11 +2320,76 @@ function Mock.Install()
 		until grouped == 0
 		return text
 	end
-	_G.C_CVar = { SetCVar = function() return true end }
+	-- CVars as strings, like the client. Mock.cvars[name] sets one; a CVar
+	-- nobody set reads nil, its default "".
+	Mock.cvars = {}
+	local function CVarText(value)
+		if type(value) == "boolean" then return value and "1" or "0" end
+		return value ~= nil and tostring(value) or nil
+	end
+	_G.C_CVar = {
+		GetCVar = function(name) return Mock.cvars[name] end,
+		GetCVarBool = function(name)
+			local value = Mock.cvars[name]
+			if value ~= nil then return value ~= "0" and value ~= "" end
+		end,
+		GetCVarDefault = function() return "" end,
+		SetCVar = function(name, value)
+			Mock.cvars[name] = CVarText(value)
+			return true
+		end,
+		RegisterCVar = function(name, value)
+			if Mock.cvars[name] == nil then Mock.cvars[name] = CVarText(value) or "" end
+		end,
+		AreCVarsLoaded = function() return true end,
+	}
+	-- Forever's standard game mode: no game rule is active.
+	_G.C_GameRules = {
+		IsGameRuleActive = function() return false end,
+		GetGameRuleAsFloat = function() return 0 end,
+		GetActiveGameMode = function() return Enum.GameMode.Standard end,
+		IsStandard = function() return true end,
+		IsPlunderstorm = function() return false end,
+		IsWoWHack = function() return false end,
+		IsHardcoreActive = function() return false end,
+	}
+	_G.C_Glue = { IsOnGlueScreen = function() return false end }
+	-- Item quality colours without overrides (the client's defaults).
+	local QUALITY_COLORS = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }
+	local function QualityColor(quality) return HexColor(QUALITY_COLORS[quality] or "ffffff") end
+	_G.C_ColorOverrides = {
+		GetColorForQuality = QualityColor,
+		GetDefaultColorForQuality = QualityColor,
+		GetColorOverrideInfo = function() return nil end,
+	}
+	_G.C_InputInterfaceStyle = { GetCurrentStyle = function() return Enum.InputDeviceInterfaceType.Mkb end }
+	-- The client's effects come from its database; the mock has none.
+	_G.C_ScriptedAnimations = { GetAllScriptedAnimationEffects = function() return {} end }
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
 	require("wowmock.templates")()
+	-- Blizzard's own SharedXMLBase and SharedXML (wowmock/blizzard.lua).
+	local Blizzard = require("wowmock.blizzard")
+	Blizzard.Install()
+	Mock.loadingBlizzard = true
+	local loaded, err = pcall(Blizzard.LoadDefault)
+	Mock.loadingBlizzard = false
+	if not loaded then error(err, 0) end
+	-- Blizzard_GameTooltip's GameTooltip (GameTooltipTemplate, wowmock/templates.lua).
+	local tooltipTemplate = Mock.templates.SharedTooltipTemplate and "GameTooltipTemplate"
+	_G.GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent, tooltipTemplate)
+	if rawget(_G, "setprinthandler") then setprinthandler(Chat) end
+	-- Opening a menu takes the engine's menu system: the mock keeps the
+	-- context menu's description (Mock.contextMenu) instead.
+	Mock.contextMenu = nil
+	_G.MenuUtil = rawget(_G, "MenuUtil") or {}
+	MenuUtil.CreateContextMenu = function(owner, generator)
+		local menu = NewObject("MenuDescription")
+		generator(owner, menu)
+		Mock.contextMenu = { owner = owner, menu = menu }
+		return menu
+	end
 	RunExtensions("install")
 	Mock.EnforceAPI()
 end
@@ -2526,26 +2424,6 @@ function Mock.InstallUI()
 	local function CatchAll(name) return NewObject(name) end
 
 	_G.ColorPickerFrame = CatchAll("ColorPickerFrame")
-	_G.ScrollUtil = {
-		InitScrollBoxListWithScrollBar = function() end,
-		InitScrollBoxWithScrollBar = function() end,
-		RegisterScrollBoxWithScrollBar = function() end,
-	}
-	_G.ScrollBoxConstants = { UpdateImmediately = true }
-	_G.BaseScrollBoxEvents = { OnAllowScrollChanged = "OnAllowScrollChanged", OnSizeChanged = "OnSizeChanged",
-		OnScroll = "OnScroll", OnLayout = "OnLayout" }
-	_G.CreateScrollBoxListLinearView = function() return CatchAll("ScrollBoxListLinearView") end
-	_G.CreateScrollBoxLinearView = function() return CatchAll("ScrollBoxLinearView") end
-	_G.CreateDataProvider = function(items) return { items = items } end
-	_G.C_ClassColor = {
-		GetClassColor = function(token)
-			assert(type(token) == "string" or Mock.IsSecret(token), "C_ClassColor.GetClassColor requires a class token")
-			-- Native engine oracle: addon Lua must never unwrap a secret token.
-			local key = Mock.IsSecret(token) and token.secretValue or token
-			return RAID_CLASS_COLORS[key]
-		end,
-	}
-
 	_G.SetPortraitTexture = function(texture) texture.__state.texture = "portrait" end
 	_G.GetRaidTargetIndex = function(unit) return Mock.raidTargets and Mock.raidTargets[unit] end
 	_G.UnitFrameUtil = {

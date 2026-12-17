@@ -1473,6 +1473,7 @@ return {
 		["SOUND_DISABLED"] = "All sound is currently disabled",
 		["SOUND_EFFECTS_DISABLED"] = "Sound Effects Disabled",
 		["SOUND_EFFECTS_ENABLED"] = "Sound Effects Enabled",
+		["SOURCE"] = "Source:",
 		["SPEC_INVOLUNTARILY_CHANGED"] = "Your Specialization was changed because it has been disabled.",
 		["STORE_CATEGORY_TRIAL_DISABLED_TOOLTIP"] = "Unavailable to Free Trial accounts",
 		["STORE_CATEGORY_VETERAN_DISABLED_TOOLTIP"] = "Unavailable to Free Trial accounts",
