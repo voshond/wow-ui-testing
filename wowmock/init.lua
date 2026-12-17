@@ -109,6 +109,27 @@ function Mock.RunTainted(fn, ...)
 	return unpack(results, 2, table.maxn(results))
 end
 
+-- With Mock.collectErrors, errors go where the client sends them: to the
+-- handler the addon set with seterrorhandler, and to Mock.errors. Without it
+-- (the default) geterrorhandler is error, so specs fail at the first one.
+local function Report(err, entry)
+	Mock.errors[#Mock.errors + 1] = entry
+	if Mock.errorHandler then Mock.errorHandler(err) end
+end
+function Mock.ReportError(err) Report(err, tostring(err)) end
+
+-- Calls fn(...) as the client calls a script, timer or event handler: with
+-- Mock.collectErrors an error goes to Mock.errors with its traceback and the
+-- handler, and the caller carries on. Without it, errors raise as before.
+local function Dispatch(fn, ...)
+	if not Mock.collectErrors then return fn(...) end
+	local count, args = select("#", ...), { ... }
+	local results = { xpcall(function() return fn(unpack(args, 1, count)) end, function(err)
+		Report(err, debug.traceback(tostring(err), 2))
+	end) }
+	if results[1] then return unpack(results, 2, table.maxn(results)) end
+end
+
 -- Like CreateSecureDelegate: `fn` runs untainted for every caller.
 function Mock.SecureDelegate(fn)
 	return function(...) return Mock.RunUntainted(fn, ...) end
@@ -177,6 +198,34 @@ for name in ([[AddDoubleLine AddLine AddMaskTexture ClearLines CreateMaskTexture
 	STILL_RECORDED[name] = true
 end
 
+-- Widget method calls, counted once a spec asks (Mock.CountCalls) and priced
+-- on debugprofilestop (Mock.CountedClock). Mock.Install stops both.
+local callCounts, msPerCall, countedMs = nil, nil, 0
+local function CountCall(self, key)
+	if callCounts then
+		callCounts.total = callCounts.total + 1
+		callCounts.methods[key] = (callCounts.methods[key] or 0) + 1
+		callCounts.widgets[self] = (callCounts.widgets[self] or 0) + 1
+	end
+	if msPerCall then countedMs = countedMs + msPerCall end
+end
+
+-- Starts counting widget method calls from zero and returns the counts:
+-- { total = n, methods = { [name] = n }, widgets = { [widget] = n } }.
+-- Only calls through a widget count, not the mock's own work.
+function Mock.CountCalls()
+	callCounts = { total = 0, methods = {}, widgets = setmetatable({}, { __mode = "k" }) }
+	return callCounts
+end
+
+-- Makes debugprofilestop advance by `ms` (default 0.003, about a client
+-- engine call) for each widget method call from now on, on top of the mock
+-- clock. Lua costs nothing, so a perf budget reads the same on every machine.
+function Mock.CountedClock(ms)
+	assert(ms == nil or type(ms) == "number" and ms >= 0, "Mock.CountedClock([msPerCall])")
+	msPerCall = ms or 0.003
+end
+
 -- One checked entry point per method name: the explicit implementation, or
 -- for any other method, record the call.
 local wrappers = {}
@@ -185,6 +234,7 @@ local function Wrapped(key)
 	if not wrapper then
 		wrapper = function(self, ...)
 			CheckMethod(self, key, ...)
+			if callCounts or msPerCall then CountCall(self, key) end
 			local impl = Methods[key]
 			if impl and not STILL_RECORDED[key] then return impl(self, ...) end
 			self.__calls[#self.__calls + 1] = { key, ... }
@@ -287,14 +337,14 @@ function Methods:RunScript(name, ...)
 	local wrapper = self.__state.secureWrappers and self.__state.secureWrappers[name]
 	if wrapper then Mock.RunRestrictedSnippet(wrapper.header, wrapper.body, self, ...) end
 	local intrinsic = self.__state.intrinsicScripts and self.__state.intrinsicScripts[name] or {}
-	if intrinsic.precall then Mock.RunTainted(intrinsic.precall, self, ...) end
+	if intrinsic.precall then Mock.RunTainted(Dispatch, intrinsic.precall, self, ...) end
 	local fn = self.__state.scripts[name]
 	if not intrinsic.postcall then
-		if fn then return Mock.RunTainted(fn, self, ...) end
+		if fn then return Mock.RunTainted(Dispatch, fn, self, ...) end
 		return
 	end
-	if fn then Mock.RunTainted(fn, self, ...) end
-	Mock.RunTainted(intrinsic.postcall, self, ...)
+	if fn then Mock.RunTainted(Dispatch, fn, self, ...) end
+	Mock.RunTainted(Dispatch, intrinsic.postcall, self, ...)
 end
 
 function Methods:Show()
@@ -371,7 +421,7 @@ local function Resize(self, width, height)
 	s.width, s.height = width, height
 	if not changed or Mock.HasLayoutAspect(self) then return end
 	if s.scripts.OnSizeChanged then
-		s.scripts.OnSizeChanged(self, width, height)
+		Dispatch(s.scripts.OnSizeChanged, self, width, height)
 	end
 end
 -- Test helper: dimensions the engine gives a frame (e.g. secret ones from
@@ -1266,7 +1316,7 @@ function Mock.FireEvent(event, ...)
 	end
 	for _, obj in ipairs(registry) do
 		if obj.__state.events[event] and obj.__state.scripts.OnEvent then
-			obj.__state.scripts.OnEvent(obj, event, ...)
+			Dispatch(obj.__state.scripts.OnEvent, obj, event, ...)
 		end
 	end
 end
@@ -1791,7 +1841,7 @@ end
 function Mock.RunTimers()
 	local timers = Mock.timers
 	Mock.timers = {}
-	for _, timer in ipairs(timers) do timer.callback() end
+	for _, timer in ipairs(timers) do Dispatch(timer.callback) end
 end
 
 local function RunDueTimers()
@@ -1802,7 +1852,7 @@ local function RunDueTimers()
 			list[#list + 1] = timer
 		end
 		Mock[key] = waiting
-		for _, timer in ipairs(due) do timer.callback() end
+		for _, timer in ipairs(due) do Dispatch(timer.callback) end
 	end
 end
 
@@ -1816,11 +1866,28 @@ local function ShownChain(obj)
 	return true
 end
 
+-- Spec functions that run at the end of each Mock.Advance step. Mock.Install
+-- clears them.
+local stepHooks = {}
+
+-- Runs fn(elapsed, Mock.frame) at the end of every Mock.Advance step, after
+-- the OnUpdate scripts and animations, to check invariants on each frame.
+-- Its errors always raise. Returns a function that removes it.
+function Mock.OnStep(fn)
+	assert(type(fn) == "function", "Mock.OnStep(fn)")
+	stepHooks[#stepHooks + 1] = fn
+	return function()
+		for index, hook in ipairs(stepHooks) do
+			if hook == fn then table.remove(stepHooks, index) return end
+		end
+	end
+end
+
 -- Moves the clock `seconds` forward in steps of about `step` seconds (default
--- 0.1), like the client's frame loop: each step moves the player
--- (State.SetSpeed), runs the C_Timer.After callbacks that came due, the
--- OnUpdate scripts of visible frames, then the animation groups playing on
--- visible regions.
+-- 0.1), like the client's frame loop: each step counts a frame (Mock.frame),
+-- moves the player (State.SetSpeed), runs the C_Timer.After callbacks that
+-- came due, the OnUpdate scripts of visible frames, the animation groups
+-- playing on visible regions, then the Mock.OnStep hooks.
 function Mock.Advance(seconds, step)
 	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
 	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
@@ -1828,13 +1895,15 @@ function Mock.Advance(seconds, step)
 	for index = 1, steps do
 		Mock.time = start + seconds * index / steps
 		Mock.tickTime = elapsed
+		Mock.frame = Mock.frame + 1
 		World.Step(elapsed)
 		RunDueTimers()
 		for _, obj in ipairs(registry) do
 			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
-			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then onUpdate(obj, elapsed) end
+			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then Dispatch(onUpdate, obj, elapsed) end
 		end
 		Mock.StepAnimations(elapsed)
+		for _, hook in ipairs({ unpack(stepHooks) }) do hook(elapsed, Mock.frame) end
 	end
 end
 
@@ -2062,6 +2131,10 @@ function Mock.Install()
 	registry = {}
 	Mock.objects = registry
 	Mock.time = 100
+	Mock.frame = 0
+	stepHooks = {}
+	callCounts, msPerCall, countedMs = nil, nil, 0
+	Mock.collectErrors, Mock.errors, Mock.errorHandler = false, {}, nil
 	Mock.animating = {}
 	Mock.raidTargets = {}
 	Mock.dead, Mock.ghosts = {}, {}
@@ -2192,8 +2265,9 @@ function Mock.Install()
 	-- The last frame's length: Mock.Advance's step, 0 before the first.
 	Mock.tickTime = 0
 	_G.GetTickTime = function() return Mock.tickTime end
-	-- Milliseconds on the mock clock, so profiling code stays reproducible.
-	_G.debugprofilestop = function() return Mock.time * 1000 end
+	-- Milliseconds on the mock clock, so profiling code stays reproducible,
+	-- plus the cost of the widget calls since Mock.CountedClock.
+	_G.debugprofilestop = function() return Mock.time * 1000 + countedMs end
 	_G.GetServerTime = function() return 1700000000 + math.floor(Mock.time) end
 	_G.GetLocale = function() return "enUS" end
 	_G.GetRealmName = function() return "TestRealm" end
@@ -2433,7 +2507,7 @@ function Mock.Install()
 	}
 	_G.PlaySound = C_Sound.PlaySound
 	Input.Install()
-	_G.geterrorhandler = function() return error end
+	_G.geterrorhandler = function() return Mock.collectErrors and Mock.ReportError or error end
 	_G.INTERRUPTED = "Interrupted"
 	_G.UnitFrame_OnEnter = function() end
 	_G.UnitFrame_OnLeave = function() end
