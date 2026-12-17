@@ -53,6 +53,15 @@ function Assert.Install(luaAssert)
 	end
 	assert.are_same = assert.same
 
+	-- busted's: `actual` within `tolerance` of `expected`.
+	function assert.near(expected, actual, tolerance, message)
+		if type(actual) ~= "number" or math.abs(actual - expected) > tolerance then
+			error((message and message .. ": " or "") .. "expected " .. Describe(expected) .. " +/- " .. tolerance
+				.. ", got " .. Describe(actual), 2)
+		end
+	end
+	assert.is_near = assert.near
+
 	function assert.is_true(value, message)
 		if value ~= true then error((message or "expected true") .. ", got " .. Describe(value), 2) end
 	end

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pins the client build: syncs a Gethe/wow-ui-source checkout into
 # .client-source/<flavor>, rewrites clientdata/<flavor>.json and regenerates
-# the API snapshot, the atlas table and the globals table for that build.
+# the API snapshot, the atlas, globals and map tables for that build.
 #
 # Usage:
 #   bash scripts/update-client-source.sh --sync     check out the pinned commit only
@@ -69,7 +69,8 @@ sed -i -E "s|^API\.DEFAULT_BUILD = \".*\"$|API.DEFAULT_BUILD = \"$flavor-$versio
 luajit scripts/api-snapshot.lua "$source_dir" "wowmock/snapshots/$flavor-$version.lua"
 python3 -B scripts/atlas_catalog.py --flavor "$flavor" --update
 python3 -B scripts/global_tables.py --flavor "$flavor" --source "$source_dir" --update
+python3 -B scripts/map_tables.py --flavor "$flavor" --update
 if [[ "$old_version" != "$version" ]]; then
-	echo "Build changed $old_version -> $version: review and remove the old snapshot, atlas table and globals table once nothing uses them"
+	echo "Build changed $old_version -> $version: review and remove the old snapshot, atlas, globals and map tables once nothing uses them"
 fi
 echo "Pinned $repository $commit ($flavor $version)"

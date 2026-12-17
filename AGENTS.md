@@ -18,6 +18,9 @@
 - `wowproof/cli.lua` renders one proof scenario (README, Rendering for agents).
   Try changes to it on the fixture:
   `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua panel --tree --debug --at 3`.
+- `wowmock/cli.lua` drives an addon with a script of steps (README, Driving
+  an addon). Try changes to it on the fixture:
+  `luajit wowmock/cli.lua --config spec/fixtures/driver/wut.config.lua --run 'event PLAYER_ENTERING_WORLD; advance 2; click DriverAddonPanel.Button; tree; errors'`.
 - Generated output (`.proof/`, `.proof-art/`, `.client-source/`) is never committed.
 - `Mock.Install` loads Blizzard_SharedXMLBase and Blizzard_SharedXML from
   `.client-source/forever` (it syncs it when missing). Don't hand-write a copy

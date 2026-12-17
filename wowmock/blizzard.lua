@@ -18,6 +18,12 @@ mainline family, loaded in the game (Global) environment.
   Blizzard.Load(name, { survey = true })    keeps going and returns every failure
   Blizzard.Load(name, { files = { ... } })  only these files of its TOC, in TOC
                                             order, without dependencies
+
+TOCs that name dependencies with "## Dep:" lines (Blizzard_Minimap) load
+without them. Blizzard_Minimap needs only Blizzard's Settings table first:
+
+  Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
+  Blizzard.Load("Blizzard_Minimap")
 ]]
 local Mock = require("wowmock")
 local Loader = require("wowmock.loader")
@@ -217,9 +223,13 @@ local ENGINE = {
 		for i = 1, select("#", ...) do mapped[i] = fn((select(i, ...))) end
 		return unpack(mapped, 1, select("#", ...))
 	end,
-	-- Blizzard_ScriptErrors hands the client its error frame. The mock keeps
-	-- raising errors (geterrorhandler stays error), so specs see them.
-	seterrorhandler = function(handler) Mock.errorHandler = handler end,
+	-- Blizzard_ScriptErrors hands the client its error frame. Mock.errors is
+	-- the mock's error frame, so only an addon's handler is kept. The mock
+	-- keeps raising errors (geterrorhandler stays error), so specs see them,
+	-- and calls the handler only with Mock.collectErrors.
+	seterrorhandler = function(handler)
+		if not Mock.loadingBlizzard then Mock.errorHandler = handler end
+	end,
 }
 
 -- Each addon's private table (the `...` of its files), by folder, shared by

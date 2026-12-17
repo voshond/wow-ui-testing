@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="INPUTADDON_TOGGLE" header="INPUTADDON" category="ADDONS">
+		InputAddon_Toggle(keystate)
+	</Binding>
+</Bindings>

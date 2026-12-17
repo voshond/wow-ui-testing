@@ -20,6 +20,8 @@ steps run at the end of Install / InstallUI, before the API is enforced.
 local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
+local World = require("wowmock.world")
+local MinimapEngine = require("wowmock.minimap")
 local ClientData = require("wowmock.clientdata")
 Mock.API = API
 Mock.State = State
@@ -147,6 +149,27 @@ function Mock.RunTainted(fn, ...)
 	return unpack(results, 2, table.maxn(results))
 end
 
+-- With Mock.collectErrors, errors go where the client sends them: to the
+-- handler the addon set with seterrorhandler, and to Mock.errors. Without it
+-- (the default) geterrorhandler is error, so specs fail at the first one.
+local function Report(err, entry)
+	Mock.errors[#Mock.errors + 1] = entry
+	if Mock.errorHandler then Mock.errorHandler(err) end
+end
+function Mock.ReportError(err) Report(err, tostring(err)) end
+
+-- Calls fn(...) as the client calls a script, timer or event handler: with
+-- Mock.collectErrors an error goes to Mock.errors with its traceback and the
+-- handler, and the caller carries on. Without it, errors raise as before.
+local function Dispatch(fn, ...)
+	if not Mock.collectErrors then return fn(...) end
+	local count, args = select("#", ...), { ... }
+	local results = { xpcall(function() return fn(unpack(args, 1, count)) end, function(err)
+		Report(err, debug.traceback(tostring(err), 2))
+	end) }
+	if results[1] then return unpack(results, 2, table.maxn(results)) end
+end
+
 -- Like CreateSecureDelegate: `fn` runs untainted for every caller.
 function Mock.SecureDelegate(fn)
 	return function(...) return Mock.RunUntainted(fn, ...) end
@@ -210,8 +233,37 @@ for name in ([[AddDoubleLine AddLine AddMaskTexture ClearLines CreateMaskTexture
 	SetHideCountdownNumbers SetHorizTile SetIgnoreParentScale SetMaxLines SetMultiLine SetNonSpaceWrap
 	SetPaused SetRotatesTexture SetShadowColor SetShadowOffset SetSnapToPixelGrid SetSpacing SetSwipeColor
 	SetOwner SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
-	SetTimeSpan SetVertTile SetWordWrap]]):gmatch("%a+") do
+	SetTimeSpan SetVertTile SetWordWrap RegisterForClicks RegisterForDrag SetChecked SetHitRectInsets SetMovable
+	StartMoving StopMovingOrSizing SetMotionScriptsWhileDisabled SetMouseClickEnabled SetMouseMotionEnabled Click]]):gmatch("%a+") do
 	STILL_RECORDED[name] = true
+end
+
+-- Widget method calls, counted once a spec asks (Mock.CountCalls) and priced
+-- on debugprofilestop (Mock.CountedClock). Mock.Install stops both.
+local callCounts, msPerCall, countedMs = nil, nil, 0
+local function CountCall(self, key)
+	if callCounts then
+		callCounts.total = callCounts.total + 1
+		callCounts.methods[key] = (callCounts.methods[key] or 0) + 1
+		callCounts.widgets[self] = (callCounts.widgets[self] or 0) + 1
+	end
+	if msPerCall then countedMs = countedMs + msPerCall end
+end
+
+-- Starts counting widget method calls from zero and returns the counts:
+-- { total = n, methods = { [name] = n }, widgets = { [widget] = n } }.
+-- Only calls through a widget count, not the mock's own work.
+function Mock.CountCalls()
+	callCounts = { total = 0, methods = {}, widgets = setmetatable({}, { __mode = "k" }) }
+	return callCounts
+end
+
+-- Makes debugprofilestop advance by `ms` (default 0.003, about a client
+-- engine call) for each widget method call from now on, on top of the mock
+-- clock. Lua costs nothing, so a perf budget reads the same on every machine.
+function Mock.CountedClock(ms)
+	assert(ms == nil or type(ms) == "number" and ms >= 0, "Mock.CountedClock([msPerCall])")
+	msPerCall = ms or 0.003
 end
 
 -- One checked entry point per method name: the explicit implementation, or
@@ -222,6 +274,7 @@ local function Wrapped(key)
 	if not wrapper then
 		wrapper = function(self, ...)
 			CheckMethod(self, key, ...)
+			if callCounts or msPerCall then CountCall(self, key) end
 			local impl = Methods[key]
 			if impl and not STILL_RECORDED[key] then return impl(self, ...) end
 			Record(self, key, ...)
@@ -286,35 +339,6 @@ function Methods:IsObjectType(t)
 	return false
 end
 function Methods:GetName() return self.__state.name end
-function Methods:SetMouseClickEnabled(enabled)
-	self.__state.mouseClickEnabled = enabled
-	Record(self, "SetMouseClickEnabled", enabled)
-end
-function Methods:SetMouseMotionEnabled(enabled)
-	self.__state.mouseMotionEnabled = enabled
-	Record(self, "SetMouseMotionEnabled", enabled)
-end
--- Like the client, EnableMouse turns clicks and motion on or off together,
--- and the frame takes the mouse while either is on.
-function Methods:EnableMouse(enabled)
-	self.__state.mouseClickEnabled, self.__state.mouseMotionEnabled = enabled == true, enabled == true
-end
-function Methods:EnableMouseMotion(enabled) self.__state.mouseMotionEnabled = enabled == true end
-function Methods:IsMouseClickEnabled() return self.__state.mouseClickEnabled == true end
-function Methods:IsMouseMotionEnabled() return self.__state.mouseMotionEnabled == true end
-function Methods:IsMouseEnabled() return self.__state.mouseClickEnabled == true or self.__state.mouseMotionEnabled == true end
-function Methods:EnableMouseWheel(enabled) self.__state.mouseWheelEnabled = enabled == true end
-function Methods:IsMouseWheelEnabled() return self.__state.mouseWheelEnabled == true end
--- Test helper: puts the mouse over a frame (or takes it away), running
--- OnEnter or OnLeave when that changes. Its HIGHLIGHT layer draws while it is
--- hovered, as in the client.
-function Mock.SetHovered(frame, hovered)
-	hovered = hovered ~= false
-	if (frame.__state.hovered == true) == hovered then return end
-	frame.__state.hovered = hovered
-	frame:RunScript(hovered and "OnEnter" or "OnLeave", true)
-end
-function Methods:IsMouseOver() return self.__state.hovered == true end
 -- Textures snap their edges to device pixels unless SetSnapToPixelGrid(false).
 function Methods:SetSnapToPixelGrid(snap) self.__state.snapToPixelGrid = snap == true end
 function Methods:IsSnappingToPixelGrid() return self.__state.snapToPixelGrid ~= false end
@@ -350,14 +374,14 @@ function Methods:RunScript(name, ...)
 	local wrapper = self.__state.secureWrappers and self.__state.secureWrappers[name]
 	if wrapper then Mock.RunRestrictedSnippet(wrapper.header, wrapper.body, self, ...) end
 	local intrinsic = self.__state.intrinsicScripts and self.__state.intrinsicScripts[name] or {}
-	if intrinsic.precall then Mock.RunTainted(intrinsic.precall, self, ...) end
+	if intrinsic.precall then Mock.RunTainted(Dispatch, intrinsic.precall, self, ...) end
 	local fn = self.__state.scripts[name]
 	if not intrinsic.postcall then
-		if fn then return Mock.RunTainted(fn, self, ...) end
+		if fn then return Mock.RunTainted(Dispatch, fn, self, ...) end
 		return
 	end
-	if fn then Mock.RunTainted(fn, self, ...) end
-	Mock.RunTainted(intrinsic.postcall, self, ...)
+	if fn then Mock.RunTainted(Dispatch, fn, self, ...) end
+	Mock.RunTainted(Dispatch, intrinsic.postcall, self, ...)
 end
 
 function Methods:Show()
@@ -434,7 +458,7 @@ local function Resize(self, width, height)
 	s.width, s.height = width, height
 	if not changed or Mock.HasLayoutAspect(self) then return end
 	if s.scripts.OnSizeChanged then
-		s.scripts.OnSizeChanged(self, width, height)
+		Dispatch(s.scripts.OnSizeChanged, self, width, height)
 	end
 end
 -- Test helper: dimensions the engine gives a frame (e.g. secret ones from
@@ -561,7 +585,6 @@ end
 function Methods:SetFixedFrameLevel(fixed) self.__state.fixedLevel = fixed == true end
 function Methods:SetFrameStrata(strata) self.__state.strata = strata end
 function Methods:SetFixedFrameStrata(fixed) self.__state.fixedStrata = fixed == true end
-function Methods:RegisterForDrag(...) Record(self, "RegisterForDrag", ...) end
 -- Button texture slots: an asset path fills the slot's own child texture,
 -- a texture object takes the slot over. Get returns the slot's texture.
 for _, slot in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
@@ -620,7 +643,9 @@ function Methods:UnlockHighlight() self.__state.highlightLocked = false end
 -- region's own scale. The client measures from the bottom left of the screen
 -- (UIParent's size, 1920x1080 while it has none); nil while unanchored.
 Mock.SCREEN = { width = 1920, height = 1080 }
-local function ScreenRect(region)
+-- One layout of the current anchors, with the screen height. Resolve many
+-- rects on one layout: it keeps what it resolved.
+local function ScreenLayout()
 	local Layout = require("wowproof.layout")
 	local adapter = require("wowproof.adapters.mock_state")({
 		isSecret = Mock.IsSecret,
@@ -630,12 +655,25 @@ local function ScreenRect(region)
 	})
 	local width, height = UIParent.__state.width, UIParent.__state.height
 	if width == 0 or height == 0 then width, height = Mock.SCREEN.width, Mock.SCREEN.height end
-	local layout = Layout.New(adapter, { width = width, height = height })
+	return Layout.New(adapter, { width = width, height = height }), height
+end
+Mock.ScreenLayout = ScreenLayout
+
+-- A region's rect on `layout` in screen units from the bottom left, and its
+-- scale; nil while unanchored.
+local function LayoutRect(layout, height, region)
 	-- Like the client, geometry ignores what animations draw.
 	local rect = layout:StaticRect(region)
 	if not rect then return nil end
-	local scale = layout:Scale(region)
-	return rect.left / scale, (height - rect.top - rect.height) / scale, rect.width / scale, rect.height / scale
+	return rect.left, height - rect.top - rect.height, rect.width, rect.height, layout:Scale(region)
+end
+Mock.LayoutRect = LayoutRect
+
+local function ScreenRect(region)
+	local layout, screenHeight = ScreenLayout()
+	local left, bottom, width, height, scale = LayoutRect(layout, screenHeight, region)
+	if not left then return nil end
+	return left / scale, bottom / scale, width / scale, height / scale
 end
 
 function Methods:GetRect() return ScreenRect(self) end
@@ -691,7 +729,6 @@ function Methods:SetAttribute(name, value)
 	if previous ~= value then self:RunScript("OnAttributeChanged", name, value) end
 end
 function Methods:GetAttribute(name) return self.__state.attributes and self.__state.attributes[name] end
-function Methods:RegisterForClicks(...) Record(self, "RegisterForClicks", ...) end
 function Methods:GetChildren()
 	local children = {}
 	for _, obj in ipairs(registry) do if obj.__state.parent == self then children[#children + 1] = obj end end
@@ -1302,6 +1339,7 @@ function Methods:UnregisterAllEvents() self.__state.events = {} end
 function Methods:IsEventRegistered(event) return self.__state.events[event] == true end
 -- GameTooltip's owner and lines (wowmock/tooltip.lua).
 require("wowmock.tooltip")(Mock)
+local Input = require("wowmock.input")(Mock)
 
 function Mock.FireEvent(event, ...)
 	-- IsLoggedIn turns true as PLAYER_LOGIN fires.
@@ -1315,7 +1353,7 @@ function Mock.FireEvent(event, ...)
 	end
 	for _, obj in ipairs(registry) do
 		if obj.__state.events[event] and obj.__state.scripts.OnEvent then
-			obj.__state.scripts.OnEvent(obj, event, ...)
+			Dispatch(obj.__state.scripts.OnEvent, obj, event, ...)
 		end
 	end
 end
@@ -1840,7 +1878,7 @@ end
 function Mock.RunTimers()
 	local timers = Mock.timers
 	Mock.timers = {}
-	for _, timer in ipairs(timers) do timer.callback() end
+	for _, timer in ipairs(timers) do Dispatch(timer.callback) end
 end
 
 local function RunDueTimers()
@@ -1851,7 +1889,7 @@ local function RunDueTimers()
 			list[#list + 1] = timer
 		end
 		Mock[key] = waiting
-		for _, timer in ipairs(due) do timer.callback() end
+		for _, timer in ipairs(due) do Dispatch(timer.callback) end
 	end
 end
 
@@ -1865,10 +1903,28 @@ local function ShownChain(obj)
 	return true
 end
 
+-- Spec functions that run at the end of each Mock.Advance step. Mock.Install
+-- clears them.
+local stepHooks = {}
+
+-- Runs fn(elapsed, Mock.frame) at the end of every Mock.Advance step, after
+-- the OnUpdate scripts and animations, to check invariants on each frame.
+-- Its errors always raise. Returns a function that removes it.
+function Mock.OnStep(fn)
+	assert(type(fn) == "function", "Mock.OnStep(fn)")
+	stepHooks[#stepHooks + 1] = fn
+	return function()
+		for index, hook in ipairs(stepHooks) do
+			if hook == fn then table.remove(stepHooks, index) return end
+		end
+	end
+end
+
 -- Moves the clock `seconds` forward in steps of about `step` seconds (default
--- 0.1), like the client's frame loop: each step runs the C_Timer.After
--- callbacks that came due, the OnUpdate scripts of visible frames, then the
--- animation groups playing on visible regions.
+-- 0.1), like the client's frame loop: each step counts a frame (Mock.frame),
+-- moves the player (State.SetSpeed), runs the C_Timer.After callbacks that
+-- came due, the OnUpdate scripts of visible frames, the animation groups
+-- playing on visible regions, then the Mock.OnStep hooks.
 function Mock.Advance(seconds, step)
 	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
 	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
@@ -1876,12 +1932,16 @@ function Mock.Advance(seconds, step)
 	for index = 1, steps do
 		Mock.time = start + seconds * index / steps
 		Mock.tickTime = elapsed
+		Mock.frame = Mock.frame + 1
+		World.Step(elapsed)
+		MinimapEngine.Step()
 		RunDueTimers()
 		for _, obj in ipairs(registry) do
 			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
-			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then onUpdate(obj, elapsed) end
+			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then Dispatch(onUpdate, obj, elapsed) end
 		end
 		Mock.StepAnimations(elapsed)
+		for _, hook in ipairs({ unpack(stepHooks) }) do hook(elapsed, Mock.frame) end
 	end
 end
 
@@ -1930,6 +1990,9 @@ Mock.intrinsics = {}
 -- like the client). An intrinsic's content comes before the templates'.
 function Mock.NewFrame(frameType, name, parent, template)
 	local intrinsic = Mock.intrinsics[frameType]
+	-- Blizzard_Minimap's Minimap takes over from the one Mock.Install made.
+	local standIn = name == "Minimap" and rawget(_G, "Minimap")
+	if standIn then Methods.Hide(standIn) end
 	local obj = NewObject(intrinsic and intrinsic.type or frameType or "Frame", parent, name)
 	obj.__state.template = template
 	if template and template:find("Secure", 1, true) then obj.__state.protected = true end
@@ -1991,12 +2054,67 @@ local function HexColor(hex)
 	return NewColor(Channel(1), Channel(3), Channel(5))
 end
 
--- Enums the client has outside its API documentation. GameMode is the Forever
+-- Enums the client has outside its API documentation. GameMode and GameRule are the Forever
 -- client's, from Ketho/BlizzardInterfaceResources (branch forever, commit
 -- bac27281b3ee, Resources/LuaEnum.lua). StoreError is in no dump: retail's
 -- values as stand-ins.
 local UNDOCUMENTED_ENUMS = {
 	GameMode = { Standard = 1, Plunderstorm = 2, WoWHack = 3 },
+	GameRule = {
+		NoDebuffLimit = 1, CharNameReservationEnabled = 2, MaxCharReservationsPerRealm = 3,
+		MaxAccountCharReservationsPerContentset = 4, EtaRealmLaunchTime = 5, TrivialGroupXPPercent = 7,
+		CharReservationsPerRealmReopenThreshold = 8, DisablePct = 9, HardcoreRuleset = 10,
+		ReplaceAbsentGmSeconds = 11, ReplaceGmRankLastOnlineSeconds = 12, GameMode = 13, CharacterlessLogin = 14,
+		VanillaNpcKnockback = 16, Runecarving = 17, TalentRespecCostMin = 18, TalentRespecCostMax = 19,
+		TalentRespecCostStep = 20, VanillaRageGenerationModifier = 21, SelfFoundAllowed = 22, DisableHonorDecay = 23,
+		MaxLootDropLevel = 25, MicrobarScale = 26, MaxUnitNameDistance = 27, MaxNameplateDistance = 28,
+		UserAddonsDisabled = 29, UserScriptsDisabled = 30, NonPlayerNameplateScale = 31, ForcedPartyFrameScale = 32,
+		CustomActionbarOverlayHeightOffset = 33, ForcedChatLanguage = 34, LandingPageFactionID = 35,
+		CollectionsPanelDisabled = 36, CharacterPanelDisabled = 37, ProfessionsPanelDisabled = 38,
+		TalentsPanelDisabled = 39, AchievementsPanelDisabled = 40, CommunitiesPanelDisabled = 41,
+		EncounterJournalDisabled = 42, FinderPanelDisabled = 43, StoreDisabled = 44, HelpPanelDisabled = 45,
+		GuildsDisabled = 46, QuestLogMicrobuttonDisabled = 47, MapPlunderstormCircle = 48,
+		AfterDeathSpectatingUI = 49, FrontEndChat = 50, UniversalNameplateOcclusion = 51, FastAreaTriggerTick = 52,
+		AllPlayersAreFastMovers = 53, IgnoreChrclassDisabledFlag = 54, CharacterCreateUseFixedBackgroundModel = 55,
+		ForceAlteredFormsOn = 56, PlayerNameplateDifficultyIcon = 57, PlayerNameplateAlternateHealthColor = 58,
+		AlwaysAllowAlliedRaces = 59, ActionbarIconIntroDisabled = 60, ReleaseSpiritGhostDisabled = 61,
+		DeleteItemConfirmationDisabled = 62, ChatLinkLevelToastsDisabled = 63, BagsUIDisabled = 64,
+		PetBattlesDisabled = 65, PerksProgramActivityTrackingDisabled = 66, MaximizeWorldMapDisabled = 67,
+		WorldMapTrackingOptionsDisabled = 68, WorldMapTrackingPinDisabled = 69, WorldMapHelpPlateDisabled = 70,
+		QuestLogPanelDisabled = 71, QuestLogSuperTrackingDisabled = 72, TutorialFrameDisabled = 73,
+		IngameMailNotificationDisabled = 74, IngameCalendarDisabled = 75, IngameTrackingDisabled = 76,
+		IngameWhoListDisabled = 77, RaceAlteredFormsDisabled = 78, IngameFriendsListDisabled = 79,
+		MacrosDisabled = 80, CompactRaidFrameManagerDisabled = 81, EditModeDisabled = 82,
+		InstanceDifficultyBannerDisabled = 83, FullCharacterCreateDisabled = 84, TargetFrameBuffsDisabled = 85,
+		UnitFramePvPContextualDisabled = 86, ActionCombatTargetLockEnabled = 87, BlockWhileSheathedAllowed = 88,
+		AeLootDisabled = 89, BinarySpellPushbackResist = 90, VanillaAccountMailInstant = 91,
+		ClearMailOnRealmTransfer = 92, PremadeGroupFinderStyle = 93, PlunderstormAreaSelection = 94,
+		GroupFinderCapabilities = 98, WorldMapLegendDisabled = 99, WorldMapFrameStrata = 100,
+		MerchantFilterDisabled = 101, HousingDashboardDisabled = 102, AutoAttacksDisabled = 103,
+		ObjectiveTrackerDisabled = 104, PlayerCastBarDisabled = 105, TargetCastBarDisabled = 106,
+		NameplateCastBarDisabled = 107, SummoningStones = 108, TransmogEnabled = 109, SingleTargetComboPoints = 112,
+		DisableRealmSelection = 113, DisableCampsites = 114, UseSimpleCharacterSelectList = 115, HideFaction = 116,
+		DisableVas = 119, PersonalResourceDisplayDisabled = 129, TargetFrameDisabled = 130,
+		PlayerFrameDisabled = 131, MailGameRule = 132, ForcedMultiActionBarSetting = 133,
+		HideAllMultiActionBars = 135, TimerunningAllowed = 137, MaxCharactersPerContentSet = 139,
+		MinUndeleteLevelRequired = 140, DoesNotCountTowardAccountCharacterMax = 142, WorldMapDisabled = 145,
+		MinimapDisabled = 146, RepairArmorDisabled = 147, EjSuggestedContentDisabled = 148, EjDungeonsDisabled = 149,
+		EjRaidsDisabled = 150, EjItemSetsDisabled = 151, GdapiCharacterProfileDisabled = 153, HousingEnabled = 154,
+		RestrictedAchievementCategoryID = 155, EjJourneysDisabled = 156, LootMethodStyle = 157,
+		ExperienceBarDisabled = 159, HideUnavailableTransmogSlots = 160, HideTransmogZeroCost = 161,
+		DisableQuickJoin = 162, DisableRaidGroups = 163, UseGameTableVariation = 164,
+		ActionButtonTypeOverlayStrategy = 165, RecommendLeastPopulatedRealm = 169, BagSpaceOverride = 172,
+		UnflaggedPlayersCanAttackPvPFlaggedPlayers = 173, CreatureDamageMultiplierAllowedSources = 174,
+		EnableAmmoSystem = 177, DisallowAbandoningLastPet = 180, ThrownWeaponsUseDurability = 181,
+		AutoLearnPetSpells = 182, PvPInitialRatingOverride = 190, RPEDisabled = 195, QuestLootRoundRobin = 197,
+		StandardQuestXPDecayLevelOffset = 199, MinimumXPDecayCoefficient = 200,
+		ReagentBagsFitItemsOfTheirBagFamily = 206, FishingClassicDifficulty = 209, CraftFromBankRestricted = 211,
+		PvPRuleset = 213, RPRuleset = 214, DynamicDistrictAffinityAssignmentAlgorithm = 216,
+		TrackAchievementsDisabled = 228, EnableDifficultyMessages = 237, DontAllowPartialTicks = 241,
+		EnableMaxBuffLevelDifference = 242, PreventXPAndLootForExcessiveOutsideHelp = 243,
+		ManaRegenBonusStatMeansMp5 = 244, CannotSkinCreaturesTooHighLevelForYourSkinningSkill = 247,
+		RangedAttackDelay = 249, AllowEmptyLoot = 251, WeaponSwapIgnoresCombatSwapCd = 252,
+		PreventUnlootableItemsFromDropping = 253, RequirePvPFlagForPvPKillCredit = 255, },
 	StoreError = { InvalidPaymentMethod = 0, PaymentFailed = 1, WrongCurrency = 2, BattlepayDisabled = 3,
 		InsufficientBalance = 4, Other = 5, AlreadyOwned = 6, ParentalControlsNoPurchase = 7, PurchaseDenied = 8,
 		ConsumableTokenOwned = 9, TooManyTokens = 10, ItemUnavailable = 11, ClientRestricted = 12 },
@@ -2074,7 +2192,7 @@ local function InstallClientGlobals()
 			end
 		end,
 	}
-	Mock.level, Mock.money, Mock.zone, Mock.subZone = 60, 0, "Stormwind City", ""
+	Mock.level, Mock.money = 60, 0
 	-- Mock.xp / Mock.xpMax, Mock.resting and Mock.inPetBattle drive the
 	-- experience and pet battle answers (Titan's XP and bar setup reads them).
 	Mock.xp, Mock.xpMax, Mock.resting, Mock.inPetBattle = 1200, 5000, false, false
@@ -2084,8 +2202,6 @@ local function InstallClientGlobals()
 	_G.GetXPExhaustion = function() return nil end
 	_G.C_PetBattles = { IsInBattle = function() return Mock.inPetBattle end }
 	_G.GetMoney = function() return Mock.money end
-	_G.GetZoneText = function() return Mock.zone end
-	_G.GetSubZoneText = function() return Mock.subZone end
 	_G.GetBindLocation = function() return Mock.zone end
 	_G.GetAverageItemLevel = function() return 0, 0, 0 end
 	_G.RequestTimePlayed = noop
@@ -2122,6 +2238,10 @@ function Mock.Install()
 	registry = {}
 	Mock.objects = registry
 	Mock.time = 100
+	Mock.frame = 0
+	stepHooks = {}
+	callCounts, msPerCall, countedMs = nil, nil, 0
+	Mock.collectErrors, Mock.errors, Mock.errorHandler = false, {}, nil
 	Mock.animating = {}
 	Mock.raidTargets = {}
 	Mock.dead, Mock.ghosts = {}, {}
@@ -2258,9 +2378,24 @@ function Mock.Install()
 	-- The last frame's length: Mock.Advance's step, 0 before the first.
 	Mock.tickTime = 0
 	_G.GetTickTime = function() return Mock.tickTime end
-	-- Milliseconds on the mock clock, so profiling code stays reproducible.
-	_G.debugprofilestop = function() return Mock.time * 1000 end
+	-- Milliseconds on the mock clock, so profiling code stays reproducible,
+	-- plus the cost of the widget calls since Mock.CountedClock.
+	_G.debugprofilestop = function() return Mock.time * 1000 + countedMs end
 	_G.GetServerTime = function() return 1700000000 + math.floor(Mock.time) end
+	-- The server clock as a CalendarTime (UTC); day runs 06:00 to 18:00.
+	local function CalendarTime()
+		local date = os.date("!*t", GetServerTime())
+		return { year = date.year, month = date.month, monthDay = date.day, weekday = date.wday, hour = date.hour,
+			minute = date.min }
+	end
+	_G.C_DateAndTime = {
+		GetCurrentCalendarTime = CalendarTime,
+		GetServerTimeLocal = function() return GetServerTime() end,
+		IsDayTime = function()
+			local hour = CalendarTime().hour
+			return hour >= 6 and hour < 18
+		end,
+	}
 	_G.GetLocale = function() return "enUS" end
 	_G.GetRealmName = function() return "TestRealm" end
 	_G.GetCurrentRegion = function() return 3 end
@@ -2476,6 +2611,13 @@ function Mock.Install()
 		for _ in pairs(t) do count = count + 1 end
 		return count
 	end
+	-- Blizzard_SharedXMLBase's tContains is this one.
+	table.contains = function(t, value)
+		for _, field in pairs(t) do
+			if field == value then return true end
+		end
+		return false
+	end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
 	_G.strsplit = StrSplit
 	_G.strjoin = string.join
@@ -2498,9 +2640,8 @@ function Mock.Install()
 		IsPlaying = function() return false end,
 	}
 	_G.PlaySound = C_Sound.PlaySound
-	Mock.cursor = { x = 0, y = 0 }
-	_G.GetCursorPosition = function() return Mock.cursor.x, Mock.cursor.y end
-	_G.geterrorhandler = function() return error end
+	Input.Install()
+	_G.geterrorhandler = function() return Mock.collectErrors and Mock.ReportError or error end
 	_G.INTERRUPTED = "Interrupted"
 	_G.UnitFrame_OnEnter = function() end
 	_G.UnitFrame_OnLeave = function() end
@@ -2715,6 +2856,7 @@ function Mock.Install()
 		IsHardcoreActive = function() return false end,
 	}
 	_G.C_Glue = { IsOnGlueScreen = function() return false end }
+	_G.C_EventUtils = { IsEventValid = function(event) return API.Snapshot().events[event] == true end }
 	-- Item quality colours without overrides (the client's defaults).
 	local QUALITY_COLORS = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }
 	local function QualityColor(quality) return HexColor(QUALITY_COLORS[quality] or "ffffff") end
@@ -2726,9 +2868,15 @@ function Mock.Install()
 	_G.C_InputInterfaceStyle = { GetCurrentStyle = function() return Enum.InputDeviceInterfaceType.Mkb end }
 	-- The client's effects come from its database; the mock has none.
 	_G.C_ScriptedAnimations = { GetAllScriptedAnimationEffects = function() return {} end }
+	-- Model scenes too: a scene ID finds nothing, so ModelSceneMixin draws none.
+	_G.C_ModelInfo = { GetModelSceneInfoByID = function() return nil end }
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
+	-- Position, zone and map data (wowmock/world.lua).
+	World.Install(Mock)
+	-- Zoom, view radius, pings and tracking (wowmock/minimap.lua).
+	MinimapEngine.Install(Mock)
 	require("wowmock.templates")()
 	-- Blizzard's own SharedXMLBase and SharedXML (wowmock/blizzard.lua).
 	local Blizzard = require("wowmock.blizzard")
@@ -2762,7 +2910,9 @@ local enforced = setmetatable({}, { __mode = "k" })
 function Mock.EnforceAPI()
 	for name, def in pairs(API.Snapshot().functions) do
 		local namespace, key = name:match("^([%w_]+)%.([%w_]+)$")
-		local owner = namespace and rawget(_G, namespace) or _G
+		-- A namespace the mock lacks wraps nothing (not the global of that name).
+		local owner = _G
+		if namespace then owner = rawget(_G, namespace) end
 		key = key or name
 		local impl = type(owner) == "table" and rawget(owner, key)
 		if type(impl) == "function" and not enforced[impl] then
@@ -2849,6 +2999,7 @@ function Mock.InstallUI()
 	_G.GetComboPoints = function() return Secret(Mock.comboPoints) end
 	-- The restricted client's units: a secret sample unit (wowmock/state.lua).
 	State.Install(Mock, State.RESTRICTED_SAMPLE, true)
+	MinimapEngine.InstallTooltipInfo()
 	RunExtensions("installUI")
 	Mock.EnforceAPI()
 end

@@ -84,6 +84,8 @@ return {
   code no spec touches.
 - `proof`: what the render CLI reads, see
   [Rendering for agents](#rendering-for-agents).
+- `driver`: what the driver CLI reads, see
+  [Driving an addon](#driving-an-addon).
 
 ## Using wowmock
 
@@ -141,6 +143,20 @@ Mock.Advance(2.5)
   `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
   seconds and runs the timers that came due, the `OnUpdate` scripts of
   visible frames and the animation groups of visible regions on each step.
+  Each step counts a frame in `Mock.frame`. `Mock.OnStep(fn)` runs
+  `fn(elapsed, frame)` at the end of every step, to check invariants on each
+  frame; it returns a function that removes the hook.
+- Errors raise by default, so a spec fails at the first one. With
+  `Mock.collectErrors = true` an error in a script, a timer or an `OnEvent`
+  goes to `Mock.errors` with its traceback and to the handler the addon set
+  with `seterrorhandler`, and the mock carries on, like the client.
+  `geterrorhandler()` then returns `Mock.ReportError`, which does the same.
+- `Mock.CountCalls()` counts widget method calls from zero and returns
+  `{ total, methods = { [name] = n }, widgets = { [widget] = n } }`.
+  `Mock.CountedClock(msPerCall)` (default 0.003 ms) adds that cost to
+  `debugprofilestop` for each widget call, so a perf budget reads the same on
+  every machine. `Mock.Install` resets the frame count, hooks, errors and
+  counters.
 - Animation groups play on that clock (`wowmock/animation.lua`): orders,
   start and end delays, smoothing, `REPEAT` and `BOUNCE`, reverse play,
   `Pause`, `Finish` and `SetToFinalAlpha`, with `OnPlay`, `OnUpdate`,
@@ -163,6 +179,19 @@ Mock.Advance(2.5)
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
   locked its highlight (`LockHighlight`), as in the client.
+- Input drivers (`wowmock/input.lua`) act like a player. `Mock.MoveCursor(x, y)`
+  moves the cursor (screen units from the bottom left, off screen until moved)
+  and runs `OnLeave` and `OnEnter` when the frame under it changes.
+  `Mock.Click(frame[, button, x, y])`, `Mock.Drag(frame, dx, dy[, button])`
+  and `Mock.Wheel(frame, delta)` aim at the frame's centre (or a point in it)
+  and act on the frame on top there, which they return: shown, taking that
+  input, inside its hit rect insets, by strata, then level. `GetMouseFoci`
+  and `IsMouseButtonDown` answer from the same state. Clicks respect
+  `IsEnabled` and `RegisterForClicks` and flip a check button before
+  `OnClick`; drags move frames that `StartMoving`. `Mock.Slash("/cmd args")`
+  runs a `SlashCmdList` handler, and `Mock.Press(key)` runs the key's binding
+  (`SetBinding`, an addon's `Bindings.xml`, `CLICK <button>:<mouse button>`);
+  Escape closes the shown `UISpecialFrames`.
 - `GetEffectiveScale` multiplies the scales up the parent chain and stops at
   a region with `SetIgnoreParentScale(true)`. `SetAtlas(name, true)` takes
   the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives. It
@@ -282,6 +311,92 @@ State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown end
   says the restricted client does. Aura fields other than `auraInstanceID`
   are secret while `Mock.aurasSecret` is true.
 - `State.Get(unit)` returns the stored unit for checks in specs.
+
+### World and map state
+
+`wowmock/world.lua` adds the player's place in the world to `Mock.State`.
+Positions are world coordinates as `UnitPosition` returns them: an instance
+(the client's MapID, 0 for the Eastern Kingdoms), `y` (north) and `x` (west)
+in yards. Facing is `GetPlayerFacing`'s: radians counter-clockwise from north.
+
+```lua
+State.SetPosition(0, -9464, 62)  -- Goldshire: ZONE_CHANGED_NEW_AREA, best map Elwynn Forest (1429)
+State.SetFacing(math.pi / 2)     -- west
+State.SetSpeed(7)                -- PLAYER_STARTED_MOVING; each Mock.Advance step moves the player
+Mock.Advance(2)
+local position = C_Map.GetPlayerMapPosition(1429, "player")
+```
+
+| Setter | Events |
+| --- | --- |
+| `SetPosition(instance, y, x)` | `PLAYER_ENTERING_WORLD` on another instance, `ZONE_CHANGED_NEW_AREA` on another best map |
+| `SetFacing(radians)` | none, as in the client |
+| `SetSpeed(yardsPerSecond)` | `PLAYER_STARTED_MOVING`, `PLAYER_STOPPED_MOVING`; crossing onto another map fires `ZONE_CHANGED_NEW_AREA` |
+| `SetIndoors(bool)` | `ZONE_CHANGED_INDOORS`, `MINIMAP_UPDATE_ZOOM` |
+| `SetZone(zone, subzone?)` | `ZONE_CHANGED_NEW_AREA` on a new zone, `ZONE_CHANGED` on a new subzone |
+| `SetTaxiNodes(uiMapID, nodes)` | `TAXI_NODE_STATUS_CHANGED` |
+| `SetGraveyards(uiMapID, graveyards)` | `REQUEST_CEMETERY_LIST_RESPONSE` |
+| `SetAreaPOIs(uiMapID, pois)` | `AREA_POIS_UPDATED` |
+| `SetVignettes(vignettes)` | `VIGNETTES_UPDATED` |
+| `SetExploration(uiMapID, { areaIDs, textures })` | `MAP_EXPLORATION_UPDATED` |
+| `SetQuestLines(uiMapID, questLines)` | `QUESTLINE_UPDATE` |
+
+- `UnitPosition`, `GetPlayerFacing`, `IsPlayerMoving`,
+  `IsIndoors`, `GetInstanceInfo`, the zone texts and `C_Map` (`GetMapInfo`,
+  `GetMapChildrenInfo`, `GetMapRectOnMap`, `GetBestMapForUnit`,
+  `GetPlayerMapPosition`, `GetWorldPosFromMapPos`, `GetMapPosFromWorldPos`,
+  `GetMapInfoAtPosition`, `GetAreaInfo`) answer from that state and the pinned
+  map table (Client data).
+- The best map is the smallest zone map whose world rect holds the position,
+  else its continent. The client decides by area, so where two zone rects
+  overlap, the mock can pick the other zone.
+- Moving onto another map sets the zone text to that map's area name and
+  clears the subzone. `SetZone` sets the texts until the next map change.
+- The map data lists start empty. Records are the client's structures, with
+  `position = { x, y }` on their map; a vignette also gives its `uiMapID`.
+- `Mock.Install` puts the player outdoors and standing in Stormwind City.
+  `State.GetWorld()` returns the stored position for checks in specs.
+
+### Minimap
+
+`wowmock/minimap.lua` gives the Minimap its engine. It works on the mock's
+own Minimap and on the one Blizzard_Minimap makes.
+
+```lua
+Minimap:SetZoom(3)                 -- minimapZoom CVar; indoors it is minimapInsideZoom
+C_Minimap.GetViewRadius()          -- 133.33 yards outdoors at zoom 3
+Minimap:PingLocation(10, -5)       -- MINIMAP_PING("player", -5, 10)
+State.SetTracking({ { name = "Find Herbs", spellID = 2383, active = true } })
+State.SetMinimapBlips({ { name = "Peacebloom", y = -8840, x = 610 } })
+State.GetMinimap()                 -- zoom, pings, blob settings, inset, tracking
+```
+
+- `GetZoomLevels` is 6. Outdoors and indoors each keep their own zoom, and
+  `C_Minimap.GetViewRadius` reads the client's indoor or outdoor table.
+- The blob setters (`SetQuestBlobRingScalar`, ...), `SetIconScale`, the
+  rotate CVar (`rotateMinimap`, "0" at install), the inset and the ground and
+  rotation switches keep their values.
+- `C_Minimap.SetTracking` and `ClearAllTracking` fire
+  `MINIMAP_UPDATE_TRACKING`. A stand-in: turning one spell on turns the other
+  spells off.
+- Unverified client details are off until a spec sets
+  `Mock.minimapUnverified = true`: a view radius of 0 for
+  `Mock.MINIMAP_ZOOM_FRAMES` (2) `Mock.Advance` steps after a zoom, and blips
+  that answer `C_TooltipInfo.GetMinimapMouseover` within
+  `Mock.MINIMAP_BLIP_HIT` (8) screen units. Off, no blip answers the mouse.
+
+Blizzard's own cluster frames (`MinimapCluster`, its Minimap,
+`GameTimeFrame`, `AddonCompartmentFrame`) come from the pinned source. Load
+Blizzard's Settings table first:
+
+```lua
+Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
+Blizzard.Load("Blizzard_Minimap")
+```
+
+The mock's own Minimap hides, and the global `Minimap` is Blizzard's. The
+TOC's other dependencies (Blizzard_ActionBar, Blizzard_EditMode) do not load,
+so `MinimapCluster` has no Edit Mode methods.
 
 Regenerate a snapshot from a wow-ui-source checkout with
 `luajit scripts/api-snapshot.lua [source dir] [output]`.
@@ -512,12 +627,92 @@ and 2 on a usage or config error. An unknown name prints the scenario list.
   `! size` means that the anchors override a stored size. The header line
   converts screen pixels to PNG pixels.
 
+## Driving an addon
+
+One command loads the addon on the mocked client and runs a script of steps:
+events, time, clicks, slash commands and keys. Each step prints a short
+result. The script can print a frame tree, list errors and render a PNG, so
+an agent can check a change in seconds without a spec.
+
+### Add a driver setup
+
+Give `wut.config.lua` a `driver` section. Its `setup` returns a function
+that installs the mock, loads the addon and returns the addon's `ns` and,
+optionally, the frame that `tree` and `render` use when a step names none:
+
+```lua
+driver = { setup = "tests/driver.lua" },
+```
+
+```lua
+-- tests/driver.lua
+return function()
+	local ns = Helpers.LoadAddon() -- your spec helper: Mock.Install, LoadToc
+	return ns, ns.MainFrame
+end
+```
+
+The config's `path` and `setup` apply. `tree` and `render` also need the
+`proof` section (see [Rendering for agents](#rendering-for-agents)).
+`--scenario NAME` starts from a proof scenario's `build` instead of the
+driver setup, and the scenario's frame is the default frame.
+
+### Run a script
+
+```sh
+lib="$(bash scripts/fetch-wut.sh)"
+luajit "$lib/wowmock/cli.lua" --run 'event PLAYER_ENTERING_WORLD true false; advance 2; click MyPanel.Close; slash /x on; tree MyPanel; errors; render .proof/out.png'
+luajit "$lib/wowmock/cli.lua" --scenario settings-open --run 'wheel MyPanel.List -1; render .proof/scrolled.png'
+```
+
+Steps are apart by `;` or a new line:
+
+| Step | What it does |
+| --- | --- |
+| `event NAME [ARG...]` | Fires the event. `12`, `true`, `false`, `nil` and `"quoted text"` become those values. |
+| `advance SECONDS` | `Mock.Advance`: timers, `OnUpdate` scripts and animations run. |
+| `click FRAME [BUTTON]` | `Mock.Click` at the frame's centre. |
+| `drag FRAME DX DY [BUTTON]` | `Mock.Drag`. |
+| `wheel FRAME [DELTA]` | `Mock.Wheel`, 1 (up) when no delta is given. |
+| `cursor X Y` | `Mock.MoveCursor`, in screen units from the bottom left. |
+| `slash LINE` | `Mock.Slash` with the rest of the step. |
+| `press KEY` | `Mock.Press`. |
+| `tree [FRAME]` | Prints the frame tree (see [Read the result](#read-the-result)). |
+| `errors` | Lists the failed steps and the errors so far. |
+| `render FILE [FRAME]` | Writes the PNG (and its `.quads.txt`) and lists the calls the mock did not implement. |
+| `lua CODE` | Runs the rest of the script as Lua with `Mock`, `ns` and `frame`, and prints what it returns. `lua ns.db.shown` works without `return`. |
+
+`FRAME` is a global name with the keys under it, for example `MyPanel.Close`.
+
+```text
+  ok   event PLAYER_ENTERING_WORLD true false 1 frame listens
+  ok   advance 2                            GetTime() 102.0
+  ok   click MyPanel.Close                  MyPanel.Close took the click
+  ok   slash /x on                          SlashCmdList.X
+       chat: X: on
+  FAIL click MyPanel.Missing
+    no frame MyPanel.Missing
+  ok   errors                               1 error
+       click MyPanel.Missing: no frame MyPanel.Missing
+  ok   render .proof/out.png                .proof/out.png
+7 steps, 1 failed, 1 errors
+```
+
+- A failing step prints its error and traceback, and the run goes on.
+- What the addon prints shows under the step as `chat:` lines.
+- The CLI sets `Mock.collectErrors`: an error in a script, timer or event,
+  or one the addon hands to `geterrorhandler()`, does not stop the step, and
+  `errors` lists it.
+- The command exits 1 when a step failed or an error was collected, and 2 on
+  a usage or config error.
+
 ## Client data
 
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
+UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment and
+AreaTable exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
@@ -526,6 +721,9 @@ UiTextureAtlas, GlobalStrings and GlobalColor exports. Generated from it:
 - `clientdata/globals/forever-<build>.lua`, the GlobalColor table and the
   GlobalStrings (`scripts/global_tables.py`). `Mock.Install` defines the
   strings as globals and answers `C_UIColor.GetColors()` from the colours.
+- `clientdata/maps/forever-<build>.lua`, a map table: UiMaps, their
+  assignments (where each map lies in the world) and their areas
+  (`scripts/map_tables.py`). The position and `C_Map` functions read it.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock, its fixtures and the Blizzard addons
@@ -557,6 +755,19 @@ python3 -B .wut/scripts/global_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAd
 require("wowmock.clientdata").Add("tests/globals.lua")
 ```
 
+The lib's map table keeps only the maps `wowmock` and its world spec name
+(Elwynn Forest, Westfall, Stormwind City, Durotar and their parents). A host
+keeps the UiMap IDs its sources mention as numbers, with their parents, their
+assignments and their areas and subzones:
+
+```sh
+python3 -B .wut/scripts/map_tables.py --fetch --scan 'MyAddon/**/*.lua' 'tests/**/*.lua' --output tests/maps.lua
+```
+
+```lua
+require("wowmock.clientdata").Add("tests/maps.lua")
+```
+
 `bash scripts/update-client-source.sh --sync` checks out the pinned
 wow-ui-source into the gitignored `.client-source/forever` (CI does this, and
 the API contract spec then regenerates the snapshot and compares it).
@@ -569,16 +780,16 @@ on another commit.
    commit of the pin's branch; `ART_REF=<sha>` also repins the art). It syncs
    `.client-source/forever`, rewrites `clientdata/forever.json`, points
    `wowmock/api.lua` at the new snapshot, regenerates the snapshot and
-   downloads the new build's atlas, GlobalStrings and GlobalColor exports to
-   repin and regenerate their tables.
+   downloads the new build's atlas, GlobalStrings, GlobalColor and map exports
+   to repin and regenerate their tables.
 2. Review the snapshot diff: it is the client API change list. Fix the mock
    where `luajit wowtest/cli.lua -j` now fails.
-3. Remove the previous build's snapshot, atlas table and globals table once no addon pins a
+3. Remove the previous build's snapshot, atlas, globals and map tables once no addon pins a
    lib version that needs them.
 4. Commit and merge. Once the tests pass on `main`, the Release workflow tags
    the next patch version (tag a minor or major version by hand on the commit
    instead when it breaks compatibility). Each addon's Upstream workflow then
-   proposes the bump of its `.wut-version`; regenerate their atlas and globals subsets with
+   proposes the bump of its `.wut-version`; regenerate their atlas, globals and map subsets with
    `--scan` where needed.
 
 ## License
