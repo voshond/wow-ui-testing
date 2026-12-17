@@ -260,8 +260,13 @@ Regenerate a snapshot from a wow-ui-source checkout with
    client's flavour TOCs (`Loader.tocSuffixes`: `_Vanilla`, `-Vanilla`,
    `_Classic`, `-Classic`). XML files load like the client's: scripts and
    includes in document order, virtual frames as templates `CreateFrame` can
-   inherit, other frames built with their layers, anchors and scripts. A host
-   can add its own Lua templates to `Mock.templates` (`name -> function(frame)`).
+   inherit, other frames built with their layers, anchors and scripts. Virtual
+   `<Texture>`, `<FontString>` and `<Line>` elements are templates regions
+   inherit, in XML and through `CreateTexture` and `CreateFontString`.
+   Frames with `intrinsic="true"` are frame types `CreateFrame` and XML tags
+   can name. A host can add its own Lua templates to `Mock.templates`
+   (`name -> function(frame)`) and `Mock.regionTemplates`
+   (`name -> function(region)`).
 
 5. In CI, cache `.wut` keyed on the pins. The library is public, so the fetch
    needs no secret; the job's own token only spares GitHub's anonymous rate

@@ -5,6 +5,10 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   <Script file>, <Include file>  handed to the loader (`load`)
   <Script> with a body           run as Lua
   virtual frames                 templates CreateFrame can inherit (Mock.templates)
+  intrinsic frames               frame types CreateFrame and XML tags can name
+                                 (Mock.intrinsics), on their base type's object
+  virtual <Texture>, <FontString>, <Line>
+                                 templates regions inherit (Mock.regionTemplates)
   other frames                   created with their size, anchors, layers, special
                                  textures, child frames, key values and scripts;
                                  children's OnLoad runs before their parent's
@@ -82,6 +86,13 @@ for tag in ([[Frame Button CheckButton Slider StatusBar EditBox ScrollFrame Game
 	Xml.FRAME_TYPES[tag] = true
 end
 
+-- A frame element's tag: a frame type, or an intrinsic XML declared.
+function Xml.IsFrameTag(tag)
+	return Xml.FRAME_TYPES[tag] or Mock.intrinsics[tag] ~= nil
+end
+
+local REGION_TAGS = { Texture = true, FontString = true, Line = true }
+
 -- Special regions a frame element declares, and the setter that takes them.
 local SLOTS = {
 	NormalTexture = "SetNormalTexture", PushedTexture = "SetPushedTexture",
@@ -90,6 +101,17 @@ local SLOTS = {
 	ThumbTexture = "SetThumbTexture", BarTexture = "SetStatusBarTexture", ButtonText = "SetFontString",
 }
 local SLOT_LAYERS = { HighlightTexture = "HIGHLIGHT", ButtonText = "OVERLAY" }
+-- A button's font styles by state; a ButtonText without inherits takes the normal one.
+local FONT_SLOTS = {
+	NormalFont = "SetNormalFontObject", DisabledFont = "SetDisabledFontObject",
+	HighlightFont = "SetHighlightFontObject",
+}
+-- Where a button's slot region without anchors goes, as in the client: its
+-- state textures cover the button, its text sits at the centre.
+local SLOT_DEFAULT_POINTS = {
+	NormalTexture = "fill", PushedTexture = "fill", HighlightTexture = "fill", DisabledTexture = "fill",
+	CheckedTexture = "fill", DisabledCheckedTexture = "fill", ButtonText = "CENTER",
+}
 
 -- Script handler parameters after self.
 local HANDLER_ARGS = {
@@ -191,14 +213,12 @@ end
 
 local CreateAnimations
 
--- A Texture or FontString element on `frame`. A FontString without inherits
--- takes `font` (a button's NormalFont style for its ButtonText).
-local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
+-- A Texture, FontString or Line element's content built into `region`, its
+-- inherited templates' first (a FontString's font object among them).
+local function BuildRegion(region, element, path)
 	local attributes = element.attributes
-	local name = ResolveName(attributes.name, frame)
-	local region
-	if kind == "FontString" then
-		region = frame:CreateFontString(name, layer, attributes.inherits or font)
+	Mock.ApplyRegionTemplates(region, attributes.inherits)
+	if region.__type == "FontString" then
 		if attributes.text then
 			local text = rawget(_G, attributes.text)
 			region:SetText(type(text) == "string" and text or attributes.text)
@@ -206,12 +226,11 @@ local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
 		if attributes.justifyH then region:SetJustifyH(attributes.justifyH) end
 		if attributes.justifyV then region:SetJustifyV(attributes.justifyV) end
 		if Child(element, "Color") then region:SetTextColor(Color(element)) end
-	elseif kind == "Line" then
-		region = frame:CreateLine(name, layer, nil, sublevel)
-	else
-		region = frame:CreateTexture(name, layer, nil, sublevel)
+	elseif region.__type ~= "Line" then
 		if attributes.file then region:SetTexture(attributes.file) end
 		if attributes.atlas then region:SetAtlas(attributes.atlas, True(attributes.useAtlasSize)) end
+		if attributes.horizTile then region:SetHorizTile(True(attributes.horizTile)) end
+		if attributes.vertTile then region:SetVertTile(True(attributes.vertTile)) end
 		if attributes.alphaMode then region:SetBlendMode(attributes.alphaMode) end
 		if True(attributes.desaturated) then region:SetDesaturated(true) end
 		if Child(element, "Color") then region:SetColorTexture(Color(element)) end
@@ -223,6 +242,21 @@ local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
 	end
 	ApplyLayout(region, element)
 	CreateAnimations(region, element, path)
+end
+
+-- A Texture, FontString or Line element on `frame`. A FontString without
+-- inherits takes `font` (a button's NormalFont style for its ButtonText).
+local function CreateRegion(frame, element, kind, layer, sublevel, font, path)
+	local name = ResolveName(element.attributes.name, frame)
+	local region
+	if kind == "FontString" then
+		region = frame:CreateFontString(name, layer, not element.attributes.inherits and font or nil)
+	elseif kind == "Line" then
+		region = frame:CreateLine(name, layer, nil, sublevel)
+	else
+		region = frame:CreateTexture(name, layer, nil, sublevel)
+	end
+	BuildRegion(region, element, path)
 	return region
 end
 
@@ -258,7 +292,13 @@ local function ApplyScripts(frame, element, path)
 		local fn = CompileScript(script, path)
 		local previous = frame.__state.scripts[script.tag]
 		local inherit = script.attributes.inherit
-		if fn and previous and inherit == "prepend" then
+		local order = script.attributes.intrinsicOrder
+		if fn and order then
+			-- An intrinsic's precall or postcall handler (Methods:RunScript).
+			frame.__state.intrinsicScripts = frame.__state.intrinsicScripts or {}
+			frame.__state.intrinsicScripts[script.tag] = frame.__state.intrinsicScripts[script.tag] or {}
+			frame.__state.intrinsicScripts[script.tag][order] = fn
+		elseif fn and previous and inherit == "prepend" then
 			frame.__state.scripts[script.tag] = function(...) fn(...); return previous(...) end
 		elseif fn and previous and inherit == "append" then
 			frame.__state.scripts[script.tag] = function(...) previous(...); return fn(...) end
@@ -353,13 +393,21 @@ local function BuildFrame(frame, element, path)
 			end
 		end
 	end
-	local normalFont = Child(element, "NormalFont")
-	if normalFont then frame.__state.normalFont = normalFont.attributes.style end
+	for tag, setter in pairs(FONT_SLOTS) do
+		local font = Child(element, tag)
+		if font then Methods[setter](frame, font.attributes.style) end
+	end
 	for _, child in ipairs(element.children) do
 		local setter = SLOTS[child.tag]
 		if setter then
 			local kind = child.tag == "ButtonText" and "FontString" or "Texture"
 			local region = CreateRegion(frame, child, kind, SLOT_LAYERS[child.tag] or "ARTWORK", nil, frame.__state.normalFont, path)
+			local default = SLOT_DEFAULT_POINTS[child.tag]
+			if default == "fill" and region:GetNumPoints() == 0 then
+				region:SetAllPoints()
+			elseif default and region:GetNumPoints() == 0 then
+				region:SetPoint(default)
+			end
 			frame[setter](frame, region)
 		end
 	end
@@ -369,7 +417,7 @@ local function BuildFrame(frame, element, path)
 	end
 	local frames = Child(element, "Frames")
 	for _, child in ipairs(frames and frames.children or {}) do
-		if Xml.FRAME_TYPES[child.tag] then CreateFrameElement(child, frame, path) end
+		if Xml.IsFrameTag(child.tag) then CreateFrameElement(child, frame, path) end
 	end
 	local waiting = pendingAnchors
 	pendingAnchors = outerAnchors
@@ -397,6 +445,22 @@ local function RegisterTemplate(element, path)
 	Mock.xmlTemplates[element.attributes.name] = { build = build, inherits = inherits or "" }
 end
 
+-- An intrinsic frame type: its frames are objects of the base type (an
+-- intrinsic the mock models natively, like EventFrame, keeps its own type)
+-- with the element's content built in.
+local function RegisterIntrinsic(element, path)
+	local a = element.attributes
+	local base = Mock.intrinsics[element.tag]
+	Mock.intrinsics[a.name] = {
+		type = Xml.FRAME_TYPES[a.name] and a.name or base and base.type or element.tag,
+		build = function(frame)
+			if base then base.build(frame) end
+			Mock.ApplyTemplates(frame, a.inherits)
+			BuildFrame(frame, element, path)
+		end,
+	}
+end
+
 local function CreateFontElement(element)
 	local a = element.attributes
 	local font = CreateFont(a.name)
@@ -422,8 +486,12 @@ function Xml.Load(document, path, load)
 			CreateFontElement(element)
 		elseif element.tag == "AnimationGroup" and True(attributes.virtual) and attributes.name then
 			Mock.animationTemplates[attributes.name] = function(group) BuildAnimationGroup(group, element, path) end
-		elseif Xml.FRAME_TYPES[element.tag] then
-			if True(attributes.virtual) then
+		elseif REGION_TAGS[element.tag] and True(attributes.virtual) and attributes.name then
+			Mock.regionTemplates[attributes.name] = function(region) BuildRegion(region, element, path) end
+		elseif Xml.IsFrameTag(element.tag) then
+			if True(attributes.intrinsic) then
+				RegisterIntrinsic(element, path)
+			elseif True(attributes.virtual) then
 				RegisterTemplate(element, path)
 			else
 				CreateFrameElement(element, nil, path)

@@ -295,13 +295,20 @@ function Methods:HookScript(name, fn)
 		fn(...)
 	end
 end
+-- An intrinsic's handlers with intrinsicOrder (wowmock/xml.lua) run before
+-- or after the frame's own, which SetScript doesn't replace.
 function Methods:RunScript(name, ...)
 	local wrapper = self.__state.secureWrappers and self.__state.secureWrappers[name]
 	if wrapper then Mock.RunRestrictedSnippet(wrapper.header, wrapper.body, self, ...) end
+	local intrinsic = self.__state.intrinsicScripts and self.__state.intrinsicScripts[name] or {}
+	if intrinsic.precall then Mock.RunTainted(intrinsic.precall, self, ...) end
 	local fn = self.__state.scripts[name]
-	if fn then
-		return Mock.RunTainted(fn, self, ...)
+	if not intrinsic.postcall then
+		if fn then return Mock.RunTainted(fn, self, ...) end
+		return
 	end
+	if fn then Mock.RunTainted(fn, self, ...) end
+	Mock.RunTainted(intrinsic.postcall, self, ...)
 end
 
 function Methods:Show()
@@ -528,6 +535,36 @@ for _, slot in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
 end
 function Methods:SetFontString(fontString) self.__state.fontString = fontString end
 function Methods:GetFontString() return self.__state.fontString end
+-- A button's font objects by state (names or font objects): its font string
+-- takes the disabled one while the button is disabled, else the normal one.
+-- The highlight font, for mouse over, is only kept.
+local function ApplyButtonFont(self)
+	local fs = self.__state.fontString
+	local font = self.__state.disabled and self.__state.disabledFont or self.__state.normalFont
+	if fs and font then fs.__state.fontObject = font end
+end
+local function FontObjectOf(font)
+	if type(font) == "string" then return rawget(_G, font) end
+	return font
+end
+function Methods:SetNormalFontObject(font) self.__state.normalFont = font; ApplyButtonFont(self) end
+function Methods:GetNormalFontObject() return FontObjectOf(self.__state.normalFont) end
+function Methods:SetDisabledFontObject(font) self.__state.disabledFont = font; ApplyButtonFont(self) end
+function Methods:GetDisabledFontObject() return FontObjectOf(self.__state.disabledFont) end
+function Methods:SetHighlightFontObject(font) self.__state.highlightFont = font end
+function Methods:GetHighlightFontObject() return FontObjectOf(self.__state.highlightFont) end
+-- Buttons, sliders and edit boxes start enabled, as in the client; a change
+-- runs OnEnable or OnDisable.
+local function SetEnabled(self, enabled)
+	local changed = (self.__state.disabled == true) == (enabled and true or false)
+	self.__state.disabled = not enabled
+	ApplyButtonFont(self)
+	if changed then Methods.RunScript(self, enabled and "OnEnable" or "OnDisable") end
+end
+function Methods:SetEnabled(enabled) Record(self, "SetEnabled", enabled); SetEnabled(self, enabled) end
+function Methods:Enable() Record(self, "Enable"); SetEnabled(self, true) end
+function Methods:Disable() Record(self, "Disable"); SetEnabled(self, false) end
+function Methods:IsEnabled() return self.__state.disabled ~= true end
 function Methods:LockHighlight() self.__state.highlightLocked = true end
 function Methods:UnlockHighlight() self.__state.highlightLocked = false end
 -- Screen geometry from the anchors, through wowproof's layout, in the
@@ -651,22 +688,29 @@ end
 function Methods:CreateTexture(name, layer, template, sublevel)
 	local t = NewObject("Texture", self, name)
 	t.__state.layer, t.__state.sublevel = layer, sublevel
+	Mock.ApplyRegionTemplates(t, template)
 	return t
 end
 function Methods:CreateMaskTexture(name, layer, template, sublevel)
 	local mask = NewObject("MaskTexture", self, name)
 	mask.__state.layer, mask.__state.sublevel = layer, sublevel
+	Mock.ApplyRegionTemplates(mask, template)
 	return mask
 end
 function Methods:CreateLine(name, layer, template, sublevel)
 	local line = NewObject("Line", self, name)
 	line.__state.layer, line.__state.sublevel = layer, sublevel
+	Mock.ApplyRegionTemplates(line, template)
 	return line
 end
 function Methods:CreateFontString(name, layer, inherits)
 	local fs = NewObject("FontString", self, name)
 	fs.__state.layer = layer
-	fs.__state.fontObject = inherits
+	if type(inherits) == "string" then
+		Mock.ApplyRegionTemplates(fs, inherits)
+	else
+		fs.__state.fontObject = inherits
+	end
 	return fs
 end
 function Methods:Play() Record(self, "Play"); self.__state.playing = true end
@@ -851,9 +895,16 @@ local function RequireFont(fs)
 		error("FontString:SetText(): Font not set", 3)
 	end
 end
+-- A button's text is its font string's (SetFontString), as in the client;
+-- the button keeps a copy.
+local function ButtonFontString(self)
+	if self.__type ~= "FontString" then return self.__state.fontString end
+end
 function Methods:SetText(text)
 	RequireFont(self)
 	self.__state.text = text
+	local fs = ButtonFontString(self)
+	if fs then fs.__state.text = text end
 end
 function Methods:SetFontObject(font) self.__state.fontObject = font end
 function Methods:SetFormattedText(fmt, ...)
@@ -863,8 +914,14 @@ function Methods:SetFormattedText(fmt, ...)
 	else
 		self.__state.text = string.format(fmt, ...)
 	end
+	local fs = ButtonFontString(self)
+	if fs then fs.__state.text = self.__state.text end
 end
-function Methods:GetText() return self.__state.text end
+function Methods:GetText()
+	local fs = ButtonFontString(self)
+	if fs then return fs.__state.text end
+	return self.__state.text
+end
 function Methods:SetTextColor(r, g, b, a) self.__state.textColor = { r, g, b, a } end
 -- Text metrics come from wowproof.text, the measurer the proof draws with:
 -- the real font file (Fonts\\ paths through the game font source), at
@@ -1624,10 +1681,34 @@ function Mock.ApplyTemplates(frame, template)
 	return applied
 end
 
--- CreateFrame without running OnLoad: also returns whether a template from
--- Mock.templates was built in (CreateFrame then runs OnLoad, like the client).
+-- Virtual Texture, FontString and Line templates by name (XML, or a host's
+-- Lua builders): function(region) building the template's content into `region`.
+Mock.regionTemplates = {}
+
+-- Builds the templates of a comma-separated `template` list that
+-- Mock.regionTemplates knows into `region`, in order. For a FontString, a
+-- name that is no template is its font object, as in the client.
+function Mock.ApplyRegionTemplates(region, template)
+	for part in (template or ""):gmatch("[^,%s]+") do
+		local build = Mock.regionTemplates[part]
+		if build then
+			build(region)
+		elseif region.__type == "FontString" then
+			region.__state.fontObject = part
+		end
+	end
+end
+
+-- Frame types XML declares with intrinsic="true", by name:
+-- { type = the object type its frames get, build = function(frame) }.
+Mock.intrinsics = {}
+
+-- CreateFrame without running OnLoad: also returns whether an intrinsic or a
+-- template from Mock.templates was built in (CreateFrame then runs OnLoad,
+-- like the client). An intrinsic's content comes before the templates'.
 function Mock.NewFrame(frameType, name, parent, template)
-	local obj = NewObject(frameType or "Frame", parent, name)
+	local intrinsic = Mock.intrinsics[frameType]
+	local obj = NewObject(intrinsic and intrinsic.type or frameType or "Frame", parent, name)
 	obj.__state.template = template
 	if template and template:find("Secure", 1, true) then obj.__state.protected = true end
 	if template and template:find(LAYOUT_ASPECT_TEMPLATE, 1, true) then obj.__state.layoutAspect = true end
@@ -1638,7 +1719,8 @@ function Mock.NewFrame(frameType, name, parent, template)
 	elseif template == "ScrollingEditBoxTemplate" then
 		Mock.DecorateScrollingEditBox(obj)
 	end
-	return obj, Mock.ApplyTemplates(obj, template)
+	if intrinsic then intrinsic.build(obj) end
+	return obj, Mock.ApplyTemplates(obj, template) or intrinsic ~= nil
 end
 
 -- The client's bit library: LuaJIT has one, plain Lua 5.1 gets this stand-in.
@@ -1857,6 +1939,9 @@ function Mock.Install()
 	Mock.templates = {}
 	Mock.xmlTemplates = {}
 	Mock.animationTemplates = {}
+	-- Virtual region templates and intrinsic frame types (wowmock/xml.lua).
+	Mock.regionTemplates = {}
+	Mock.intrinsics = {}
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
