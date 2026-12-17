@@ -2709,7 +2709,9 @@ local enforced = setmetatable({}, { __mode = "k" })
 function Mock.EnforceAPI()
 	for name, def in pairs(API.Snapshot().functions) do
 		local namespace, key = name:match("^([%w_]+)%.([%w_]+)$")
-		local owner = namespace and rawget(_G, namespace) or _G
+		-- A namespace the mock lacks wraps nothing (not the global of that name).
+		local owner = _G
+		if namespace then owner = rawget(_G, namespace) end
 		key = key or name
 		local impl = type(owner) == "table" and rawget(owner, key)
 		if type(impl) == "function" and not enforced[impl] then
