@@ -33,11 +33,14 @@ local SOURCE = os.getenv("WUT_CLIENT_SOURCE") or ROOT .. "/.client-source/foreve
 local Blizzard = {
 	source = SOURCE,
 	dir = SOURCE .. "/Interface/AddOns",
+	DEFAULT_DIR = SOURCE .. "/Interface/AddOns",
 	family = "Mainline",
 	game = "Camelot",
 	gameTypes = { mainline = true, camelot = true },
 	environment = "Global",
 	DEFAULT = { "Blizzard_SharedXMLBase", "Blizzard_SharedXML" },
+	-- false: Mock.Install leaves Blizzard.DEFAULT out (scripts/blizzard-survey.lua).
+	loadDefault = true,
 }
 
 local function Exists(path)
@@ -207,6 +210,18 @@ function Blizzard.Install()
 	for name, fn in pairs(ENGINE) do
 		if rawget(_G, name) == nil then _G[name] = fn end
 	end
+end
+
+-- Loads Blizzard.DEFAULT from the pinned source, whatever Blizzard.dir names.
+function Blizzard.LoadDefault()
+	if not Blizzard.loadDefault then return end
+	local dir = Blizzard.dir
+	Blizzard.dir = Blizzard.DEFAULT_DIR
+	local ok, err = pcall(function()
+		for _, name in ipairs(Blizzard.DEFAULT) do Blizzard.Load(name) end
+	end)
+	Blizzard.dir = dir
+	if not ok then error(err, 0) end
 end
 
 -- Loads `name` and the dependencies it can find, once per Mock.Install. With

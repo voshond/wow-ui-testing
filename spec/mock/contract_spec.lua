@@ -23,10 +23,18 @@ local MOCK_ONLY = {
 	["Mock.TickUnitVisibility"] = "test helper",
 }
 
+local Blizzard = require("wowmock.blizzard")
+
 -- Documented, defined by Blizzard's Lua, an engine function Blizzard calls,
 -- or one of the engine's own Lua additions.
 local function IsClientFunction(name)
 	return API.Function(name) or API.LuaGlobal(name) or API.Called(name) or API.EngineLua(name)
+end
+
+-- Functions the Blizzard addons Mock.Install loads define: not mocked.
+local function FromBlizzard(fn)
+	local source = debug.getinfo(fn, "S").source
+	return source:find(Blizzard.source, 1, true) ~= nil
 end
 
 describe("Client API contract", function()
@@ -39,13 +47,13 @@ describe("Client API contract", function()
 		local unknown = {}
 		for name, value in pairs(_G) do
 			if not NOT_CLIENT[name] and not MOCK_ONLY[name] then
-				if type(value) == "function" and not IsClientFunction(name) then
+				if type(value) == "function" and not IsClientFunction(name) and not FromBlizzard(value) then
 					unknown[#unknown + 1] = name
 				elseif type(value) == "table" and rawget(value, "__type") == nil then
 					for key, field in pairs(value) do
 						local full = name .. "." .. key
 						if type(key) == "string" and type(field) == "function" and not IsClientFunction(full)
-							and not MOCK_ONLY[full] then
+							and not MOCK_ONLY[full] and not FromBlizzard(field) then
 							unknown[#unknown + 1] = full
 						end
 					end

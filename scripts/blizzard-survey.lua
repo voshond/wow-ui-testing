@@ -39,9 +39,10 @@ end
 local root = Blizzard.dir .. "/"
 local function Short(path) return (path:gsub("^@", ""):gsub("^" .. root:gsub("%p", "%%%0"), "")) end
 
+-- The survey loads the addons itself, file by file.
+Blizzard.loadDefault = false
 Mock.Install()
 Mock.InstallUI()
-if os.getenv("SURVEY_ENGINE") ~= "0" then Blizzard.Install() end
 
 -- Nil global reads per Blizzard file, while loading.
 local reads = {}
