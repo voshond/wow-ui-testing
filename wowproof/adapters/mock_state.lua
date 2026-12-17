@@ -6,6 +6,9 @@ return function(options)
 	local reveal = options.reveal or function(value) return value end
 	local objects = options.objects or function() return {} end
 	local globals = options.globals or {}
+	-- The methods the mock implements; a recorded call to any other is a gap.
+	local loadedMock = package.loaded["wowmock"]
+	local methods = options.methods or (type(loadedMock) == "table" and loadedMock.Methods) or nil
 
 	local function Plain(value)
 		if isSecret(value) then return reveal(value) end
@@ -80,6 +83,35 @@ return function(options)
 
 	function adapter.Name(region)
 		return State(region).name
+	end
+
+	function adapter.Key(region)
+		local parent = State(region).parent
+		if type(parent) ~= "table" then return nil end
+		local keys = {}
+		for key, value in pairs(parent) do
+			if value == region and type(key) == "string" and key:sub(1, 2) ~= "__" then keys[#keys + 1] = key end
+		end
+		table.sort(keys)
+		return keys[1]
+	end
+
+	-- Recorded calls this adapter reads back, so the render honours them.
+	local READ_FROM_CALLS = {
+		SetDrawLayer = true, SetClipsChildren = true, SetJustifyH = true, SetJustifyV = true,
+		SetUnit = true, SetModel = true, SetDisplayInfo = true, SetCreature = true, ClearModel = true,
+		SetPortraitZoom = true, SetDesaturation = true,
+	}
+
+	if methods then
+		function adapter.Gaps(region)
+			local gaps = {}
+			for _, call in ipairs(rawget(region, "__calls") or {}) do
+				local name = call[1]
+				if not methods[name] and not READ_FROM_CALLS[name] then gaps[#gaps + 1] = name end
+			end
+			return gaps
+		end
 	end
 
 	function adapter.Points(region)

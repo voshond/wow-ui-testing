@@ -61,6 +61,8 @@ return {
 - `setup`: a file run once per process before any spec file.
 - `syntax`: Lua files loaded (not run) on every run, to catch syntax errors in
   code no spec touches.
+- `proof`: what the render CLI reads, see
+  [Rendering for agents](#rendering-for-agents).
 
 ## Using wowmock
 
@@ -79,6 +81,7 @@ Loader.Skip({ "Libs/SomeLib/" })
 local ns = Loader.LoadToc("MyAddon/MyAddon.toc", "MyAddon")
 Mock.FireEvent("ADDON_LOADED", "MyAddon")
 Mock.RunTimers()
+Mock.Advance(2.5)
 ```
 
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
@@ -88,6 +91,10 @@ Mock.RunTimers()
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
   `Mock.API.UseSnapshot(path)` switches builds.
+- `Mock.RunTimers()` runs every pending `C_Timer.After` callback at once.
+  `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
+  seconds and runs the timers that came due and the `OnUpdate` scripts of
+  visible frames on each step.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
 - `wowmock/api.lua` is plain Lua 5.1 without ffi, so other Lua hosts can
@@ -210,6 +217,106 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Rendering for agents
+
+One command renders a proof scenario of the addon to a PNG. With options it
+also writes the frame tree as text and draws an overlay of borders and anchor
+points. Use it to check a UI change without a person or a game client.
+
+### Add a scenario
+
+1. Give `wut.config.lua` a `proof` section:
+
+   ```lua
+   proof = {
+   	setup = "tests/proof/setup.lua",
+   	scenarios = { "tests/proof/scenarios.lua" },
+   },
+   ```
+
+   `setup` returns a wowproof instance (see
+   [wowproof/README.md](wowproof/README.md)), a function that builds one, or a
+   table with a `Proof()` function. `path` entries of the config apply.
+2. Each scenario file returns a list of scenarios. `build` sets up the mock,
+   loads the addon, brings the UI into the state to show and returns the
+   frame to render:
+
+   ```lua
+   return {
+   	{ name = "settings-open", build = function()
+   		local ns = Helpers.LoadAddon() -- your spec helper: Mock.Install, LoadToc, events
+   		ns.Settings:Open()
+   		return ns.Settings.frame
+   	end, options = { pad = 8, scale = 2 } },
+   }
+   ```
+
+   A frame that belongs to `UIParent` (a menu, a modal) only shows when the
+   scenario parents it to the returned frame.
+
+### Render it
+
+```sh
+lib="$(bash scripts/fetch-wut.sh)"
+luajit "$lib/wowproof/cli.lua" --list
+luajit "$lib/wowproof/cli.lua" settings-open --tree --debug
+luajit "$lib/wowproof/cli.lua" settings-open --at 2.5
+luajit "$lib/wowproof/cli.lua"
+```
+
+- A name selects the scenario with exactly that name. If no scenario has that
+  name, it selects every scenario whose name contains the text. Without a
+  name the CLI renders every scenario and writes the contact sheet
+  `index.html`.
+- `--tree` also writes `<name>.tree.txt`.
+- `--debug` draws a red border around each drawn region and a green dot on
+  each of its anchor points.
+- `--at SECONDS` advances the mock clock after `build` and before the render.
+  Timers that come due and `OnUpdate` scripts run. Use it for cooldowns,
+  casts, fades and anything else that changes over time.
+- `--out DIR` writes to `DIR` instead of the proof's folder (default
+  `.proof/`).
+
+The command exits 1 when a scenario fails (the error and traceback print),
+and 2 on a usage or config error. An unknown name prints the scenario list.
+
+### Read the result
+
+```text
+  ok   settings-open                            .proof/settings-open.png
+       tree .proof/settings-open.tree.txt
+       3 calls the mock did not implement: SetClampedToScreen x2, SetToplevel
+```
+
+- Open the PNG to see the render. Placeholders with dashed borders are art
+  that wowproof could not resolve.
+- The last line lists widget calls that the mock recorded but does not
+  implement, with counts. The render ignores them. When the UI depends on one
+  of them, the picture can be wrong without an error. Implement the method in
+  `wowmock` or set the state in the scenario.
+- The tree file has one line per region: its type and name, its rect in
+  screen pixels (`x y w h` from the top left of the 1920x1080 screen), its
+  strata and frame level (frames) or draw layer and sublevel (textures and
+  font strings), and whether it is shown. Indented lines under it give its
+  anchors and two warnings:
+
+  ```text
+  Frame PlayerFrame  x=10 y=20 w=200 h=60  MEDIUM level=1  shown
+      anchor TOPLEFT to UIParent TOPLEFT 10,-20
+      ! not implemented: SetClampedToScreen x2
+    Texture .Background  x=10 y=20 w=200 h=60  BACKGROUND:0  shown
+        anchor TOPLEFT to parent TOPLEFT 0,0
+        anchor BOTTOMRIGHT to parent BOTTOMRIGHT 0,0
+        ! size 50x50 stored, 200x60 from the anchors
+  ```
+
+  An unnamed region is shown by the key that holds it on its parent
+  (`.Background`). If no key holds it, the tree shows its creation index
+  (`#812`). Anchors refer to other regions in the same way. `unresolved` means
+  that the anchors don't give a position, and the region does not draw.
+  `! size` means that the anchors override a stored size. The header line
+  converts screen pixels to PNG pixels.
 
 ## Client data
 

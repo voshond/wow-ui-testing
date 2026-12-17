@@ -6,7 +6,7 @@
 local Paint = require("wowproof.paint")
 local Glyphs = require("wowproof.glyphs")
 
-local Multiply, Clamp, Intersect = Paint.Multiply, Paint.Clamp, Paint.Intersect
+local Multiply, Clamp, Intersect, Edges = Paint.Multiply, Paint.Clamp, Paint.Intersect, Paint.Edges
 
 local Quads = {}
 
@@ -16,7 +16,6 @@ Quads.Context = Context
 
 local WHITE = { 1, 1, 1, 1 }
 local BLACK = { 0, 0, 0, 1 }
-local OUTLINE_COLOR = { 1, 0, 1, 0.6 }
 local FULL_UV = { 0, 0, 0, 1, 1, 0, 1, 1 }
 
 local function Corners(rect)
@@ -125,23 +124,10 @@ function Context:DrawImageAffine(image, rect, coords)
 	self:Add({ pos = Corners(rect), uv = uv, colors = { color, color, color, color }, image = image.id, wrap = true })
 end
 
-local function Edges(rect, thickness)
-	return {
-		{ left = rect.left, top = rect.top, width = rect.width, height = thickness },
-		{ left = rect.left, top = rect.top + rect.height - thickness, width = rect.width, height = thickness },
-		{ left = rect.left, top = rect.top, width = thickness, height = rect.height },
-		{ left = rect.left + rect.width - thickness, top = rect.top, width = thickness, height = rect.height },
-	}
-end
-
 function Context:DrawPlaceholder(rect, alpha)
 	local color = Paint.PLACEHOLDER_COLOR
 	self:FillRect(rect, color, alpha)
 	for _, edge in ipairs(Edges(rect, 0.5)) do self:FillRect(edge, { color[1], color[2], color[3], 0.5 }, alpha) end
-end
-
-function Context:DrawOutline(_, rect)
-	for _, edge in ipairs(Edges(rect, 0.5)) do self:FillRect(edge, OUTLINE_COLOR, 1) end
 end
 
 -- Text

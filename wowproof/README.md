@@ -48,8 +48,18 @@ backdrop texture coordinates that the real engine recomputes on
 `OnSizeChanged`. If `rsvg-convert` is installed but fails, the snapshot
 raises an error instead of writing an empty PNG.
 
+Snapshot options: `pad`, `scale`, `background`, `debug` (a red border
+around each drawn region and a green dot on each of its anchor points) and
+`tree` (also write `<name>.tree.txt`, the frame tree with resolved rects;
+`wowproof.tree` formats it). The entry lists `gaps` when the adapter has
+`Gaps`: the unimplemented calls in the region's tree, counted by name.
+
 To run named scenarios and get a contact sheet with failures included, use
 `require("wowproof.runner").Run({ proof = proof, scenarios = { { name, build } }, filters = arg })`.
+`overrides` (snapshot options for every scenario), `prepare(region, scenario)`
+(runs between build and snapshot) and `sheet = false` serve one-off renders.
+`cli.lua` is the command line around it, reading a host config's `proof`
+section; the library README's "Rendering for agents" describes it.
 
 ## Adapter contract
 
@@ -70,11 +80,16 @@ the adapter's job.
 | `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV }` |
 | `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect from the bar value |
 | `ClipsChildren(r)` *(optional)* | whether the frame clips its children |
+| `Key(r)` *(optional)* | the key that holds `r` on its parent (`Background`), to name unnamed regions in the tree and debug overlay |
+| `Gaps(r)` *(optional)* | the names of calls on `r` the host recorded but did not implement, one per call |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
 `wowproof.adapters.mock_state` covers mocks that keep widget state in
-`obj.__state` and unimplemented calls in `obj.__calls`.
+`obj.__state` and unimplemented calls in `obj.__calls`. Its `Gaps` needs the
+mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
+`wowmock` when not given. Calls the adapter itself reads back
+(`SetDrawLayer`, `SetJustifyH`, ...) don't count as gaps.
 
 ## What it draws
 

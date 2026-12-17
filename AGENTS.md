@@ -12,6 +12,9 @@
   (the API snapshot and its contract) must stay plain Lua 5.1.
 - Run the specs from the repository root with `luajit wowtest/cli.lua -j`
   (see `luajit wowtest/cli.lua --help` for filters).
+- `wowproof/cli.lua` renders one proof scenario (README, Rendering for agents).
+  Try changes to it on the fixture:
+  `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua panel --tree --debug --at 3`.
 - Generated output (`.proof/`, `.proof-art/`, `.client-source/`) is never committed.
 - Client build pins live in `clientdata/<flavor>.json`; bump them only with
   `scripts/update-client-source.sh` (see README, Bumping the client build).

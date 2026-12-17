@@ -1,4 +1,6 @@
 local Scene = require("wowproof.scene")
+local Layout = require("wowproof.layout")
+local Tree = require("wowproof.tree")
 
 local Paint = {}
 
@@ -693,9 +695,30 @@ function Context:Finish(view, width, height, background)
 	return table.concat(out, "\n")
 end
 
-function Context:DrawOutline(region, rect)
-	self:Emit(string.format('<rect %s fill="none" stroke="#ff00ff" stroke-opacity="0.6" stroke-width="0.5"><title>%s</title></rect>',
-		RectAttributes(rect), Escape(self.adapter.Name(region) or self.adapter.Type(region))))
+-- The four edges of `rect` as rects `thickness` wide.
+local function Edges(rect, thickness)
+	return {
+		{ left = rect.left, top = rect.top, width = rect.width, height = thickness },
+		{ left = rect.left, top = rect.top + rect.height - thickness, width = rect.width, height = thickness },
+		{ left = rect.left, top = rect.top, width = thickness, height = rect.height },
+		{ left = rect.left + rect.width - thickness, top = rect.top, width = thickness, height = rect.height },
+	}
+end
+
+local DEBUG_BORDER, DEBUG_ANCHOR = { 1, 0, 0, 0.8 }, { 0, 1, 0, 1 }
+
+-- Debug overlay, drawn with the backend's FillRect: a red border around the
+-- region and a green dot on each of its own anchor points (TOPLEFT and
+-- BOTTOMRIGHT for SetAllPoints).
+function Context:DrawDebug(region, rect)
+	for _, edge in ipairs(Edges(rect, 0.5)) do self:FillRect(edge, DEBUG_BORDER, 1) end
+	for _, point in ipairs(self.adapter.Points(region)) do
+		for _, name in ipairs(point.all and { "TOPLEFT", "BOTTOMRIGHT" } or { point.point }) do
+			local fraction = Layout.FRACTIONS[name]
+			local x, y = rect.left + fraction[1] * rect.width, rect.top + fraction[2] * rect.height
+			self:FillRect({ left = x - 1.5, top = y - 1.5, width = 3, height = 3 }, DEBUG_ANCHOR, 1)
+		end
+	end
 end
 
 function Paint.Render(options)
@@ -753,7 +776,7 @@ function Paint.Render(options)
 		if clipped then context:PopClip() end
 	end
 	if options.debug then
-		for _, entry in ipairs(entries) do context:DrawOutline(entry.region, entry.rect) end
+		for _, entry in ipairs(entries) do context:DrawDebug(entry.region, entry.rect) end
 	end
 
 	local pad = options.pad or 8
@@ -761,7 +784,7 @@ function Paint.Render(options)
 	view = { left = view.left - pad, top = view.top - pad, width = view.width + pad * 2, height = view.height + pad * 2 }
 	local width, height = math.ceil(view.width), math.ceil(view.height)
 	return context:Finish(view, width, height, options.background or "#14171c"),
-		{ width = width, height = height, regions = #entries }
+		{ width = width, height = height, left = view.left, top = view.top, regions = #entries }
 end
 
 Paint.Context = Context
@@ -769,6 +792,7 @@ Paint.Chunks = Chunks
 Paint.Multiply = Multiply
 Paint.Clamp = Clamp
 Paint.Intersect = Intersect
+Paint.Edges = Edges
 Paint.DEFAULT_TEXT_COLOR = DEFAULT_TEXT_COLOR
 Paint.PLACEHOLDER_COLOR = PLACEHOLDER_COLOR
 
