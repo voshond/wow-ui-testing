@@ -716,8 +716,8 @@ Steps are apart by `;` or a new line:
 `clientdata/forever.json` pins everything taken from the client for one
 build: the build and interface number, the Gethe/wow-ui-source commit, the
 Gethe/wow-ui-textures art ref, and the checksums of the wago.tools
-UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment and
-AreaTable exports. Generated from it:
+UiTextureAtlas, GlobalStrings, GlobalColor, UiMap, UiMapAssignment,
+AreaTable and ManifestInterfaceData exports. Generated from it:
 
 - `wowmock/snapshots/forever-<build>.lua`, the API snapshot
   (`scripts/api-snapshot.lua`)
@@ -729,6 +729,10 @@ AreaTable exports. Generated from it:
 - `clientdata/maps/forever-<build>.lua`, a map table: UiMaps, their
   assignments (where each map lies in the world) and their areas
   (`scripts/map_tables.py`). The position and `C_Map` functions read it.
+- `clientdata/files/forever-<build>.lua`, a file table: the file data ID of
+  each interface file path its scan names (`scripts/file_tables.py`).
+  `GetFileIDFromPath` and `Texture:GetTextureFileID` read it; a path it lacks
+  gives nil, as an unknown file does in the client.
 
 The full atlas table is about 17k atlases and 3.3 MB, too large to commit, so
 the lib only commits the atlases wowmock, its fixtures and the Blizzard addons
@@ -746,6 +750,13 @@ python3 -B .wut/scripts/atlas_catalog.py --fetch --scan 'MyAddon/**/*.lua' 'MyAd
 local ClientData = require("wowmock.clientdata")
 ClientData.Add("tests/proof/atlases.lua")
 assets.atlases = function(name) return select(2, ClientData.Atlas(name)) end
+```
+
+The file table works the same way: the client has about 134k interface files,
+so a host scans its own paths and adds the table:
+
+```sh
+python3 -B .wut/scripts/file_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/files.lua
 ```
 
 The game has about 26k GlobalStrings (1.9 MB), so the lib's table keeps only

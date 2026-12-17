@@ -943,6 +943,17 @@ function Methods:SetDesaturation(strength)
 	self.__state.desaturation = strength
 end
 function Methods:GetTexture() return self.__state.texture end
+-- The file data ID of what the texture shows: its file, or its atlas's file.
+function Methods:GetTextureFileID()
+	local texture = self.__state.texture
+	if type(texture) == "number" then return texture end
+	local atlas = type(texture) == "string" and texture:match("^atlas:(.*)$")
+	if atlas then
+		local info = C_Texture.GetAtlasInfo(atlas)
+		return info and tonumber(info.file)
+	end
+	return ClientData.FileID(texture)
+end
 -- A texture's masks, in the order they were added; each adds once.
 function Methods:AddMaskTexture(mask)
 	local masks = self.__state.masks or {}
@@ -2787,6 +2798,8 @@ function Mock.Install()
 		return version, build, "Oct 16 2026", major * 10000 + minor * 100 + patch
 	end
 	_G.C_UIFileAsset = { IsKnownFile = function() return true end }
+	-- From the pinned file tables (wowmock/clientdata.lua); nil for a file they lack.
+	_G.GetFileIDFromPath = ClientData.FileID
 	-- Atlas metadata (AtlasInfo) from the pinned atlas table; tests may
 	-- override entries by atlas name. Unknown atlases return nil, like the client.
 	Mock.atlasInfo = {}

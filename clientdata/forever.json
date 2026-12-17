@@ -33,6 +33,17 @@
     }
   },
   "build": "1.60.1.71427",
+  "fileExports": {
+    "format": 1,
+    "tables": {
+      "ManifestInterfaceData": {
+        "filename": "ManifestInterfaceData.1.60.1.71427.csv",
+        "rows": 134284,
+        "sha256": "71b82f75741b87ad38c82bb73cba99b3e3bdeb6c0c00e09dde1298dafce31441",
+        "url": "https://wago.tools/db2/ManifestInterfaceData/csv?build=1.60.1.71427&locale=enUS"
+      }
+    }
+  },
   "flavor": "forever",
   "globalExports": {
     "format": 1,

@@ -34,6 +34,8 @@ jobs:
           python3 -B scripts/global_tables.py --fetch --check
           python3 -B scripts/map_tables.py --check-pin
           python3 -B scripts/map_tables.py --fetch --check
+          python3 -B scripts/file_tables.py --check-pin
+          python3 -B scripts/file_tables.py --fetch --check
       - name: Run the library specs (the API contract regenerates the snapshot from the pinned source)
         env:
           WUT_REQUIRE_CLIENT_SOURCE: "1"
