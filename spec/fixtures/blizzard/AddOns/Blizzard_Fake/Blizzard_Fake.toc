@@ -1,0 +1,10 @@
+## Title: Blizzard_Fake
+## Dependencies: blizzard_fakebase, Blizzard_NotThere
+Shared.lua
+[Family]\Family.lua
+Classic\Classic.lua [AllowLoadGameType classic]
+Camelot.lua [AllowLoadGameType camelot, wrath]
+Glue.lua [ExcludeLoadGameType mainline]
+Debug.lua [AllowLoadEnvironment Global]
+Broken.lua
+Frames.xml

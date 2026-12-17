@@ -84,6 +84,7 @@ local function LoadFile(path, addonName, ns)
 		error("wowmock can't load " .. path)
 	end
 end
+Loader.LoadFile = LoadFile
 
 function Loader.LoadToc(tocPath, addonName, ns)
 	ns = ns or {}
