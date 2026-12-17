@@ -172,7 +172,7 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   remaining share of the duration, clockwise from 12 o'clock behind the hand (the elapsed share with
   `SetReverse`), in the swipe colour (`CooldownFrameTemplate`'s black at 0.64 by default) over its
   swipe texture, clipped to the frame. The edge is the edge texture on a frame-sized quad turned to the
-  hand (a thin gold line without the art). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
+  hand (the classic `Interface\Cooldown\edge` when its art is missing, else a thin gold line). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
   draws centred in the countdown font. A finished, cleared or zero-length cooldown draws nothing.
 - **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
 

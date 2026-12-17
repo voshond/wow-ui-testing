@@ -579,6 +579,15 @@ describe("wowproof quads", function()
 			assert.equals(0, #Render({ image = function() return "edge.png", 16, 16 end }).quads)
 		end)
 
+		it("falls back to the classic edge art when the edge texture can't be loaded", function()
+			Build({ drawSwipe = false, drawEdge = true, edgeTexture = "Missing" }, true)
+			local quads = Render({ image = function(file)
+				if file == "Interface\\Cooldown\\edge" then return "classic.png", 16, 16 end
+			end }).quads
+			assert.equals(1, #quads)
+			assert.equals("classic.png", quads[1].image)
+		end)
+
 		it("draws a gold line from the centre to the hand without the edge art", function()
 			Build({ drawSwipe = false, drawEdge = true }, true)
 			local rgba, width = Rasterize.Render(Render(), 1)

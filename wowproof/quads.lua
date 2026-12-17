@@ -337,7 +337,10 @@ end
 
 -- CooldownFrameTemplate's swipe colour, for a cooldown without its own.
 local SWIPE_COLOR = { 0, 0, 0, 0.64 }
--- The edge without its art: a line this share of the frame wide, in gold.
+-- The client's older edge art, for an edge texture that can't be loaded
+-- (the art mirror lacks CooldownFrameTemplate's). Without either, the edge is
+-- a line this share of the frame wide, in gold.
+local CLASSIC_EDGE = "Interface\\Cooldown\\edge"
 local EDGE_WIDTH, EDGE_COLOR = 1 / 16, { 1, 0.85, 0.4, 1 }
 local COUNTDOWN_FONT = { "Fonts\\FRIZQT__.TTF", 16, "OUTLINE" }
 
@@ -397,6 +400,7 @@ function Context:DrawCooldown(region, rect, alpha)
 		local scale = cooldown.edgeScale or 1
 		local halfWidth, halfHeight = rect.width / 2 * scale, rect.height / 2 * scale
 		local image = cooldown.edgeTexture and self:TextureImage({ file = cooldown.edgeTexture })
+		if not (image and image.width) then image = self:TextureImage({ file = CLASSIC_EDGE }) end
 		if image and image.width then
 			local corners = TurnedCorners(center, hand, -halfWidth, -halfHeight, halfWidth, halfHeight)
 			local color = Scaled(cooldown.edgeColor or WHITE, alpha)
