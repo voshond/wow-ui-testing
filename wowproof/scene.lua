@@ -9,7 +9,7 @@ Scene.REQUIRED = {
 
 Scene.OPTIONAL = {
 	"FillOf", "ClipsChildren", "Model", "Key", "Gaps", "Masks", "NamedColor", "Transform", "Line", "Cooldown",
-	"ThumbOf", "Slider", "Hovered", "SnapsToPixelGrid", "IgnoresParentScale", "Settle",
+	"ThumbOf", "Slider", "Hovered", "SnapsToPixelGrid", "IgnoresParentScale", "Settle", "Minimap",
 }
 
 Scene.SOLID_FILES = {
@@ -26,7 +26,11 @@ end
 Scene.CIRCLE_MASK_FILES = {
 	["interface\\characterframe\\tempportraitalphamask"] = true,
 	["interface\\masks\\circlemaskscalable"] = true,
+	["textures\\minimapmask"] = true,
 }
+
+-- The mask a Minimap draws its map through until SetMaskTexture.
+Scene.MINIMAP_MASK = "Textures\\MinimapMask"
 
 function Scene.IsCircleMaskFile(file)
 	return type(file) == "string" and Scene.CIRCLE_MASK_FILES[file:lower():gsub("/", "\\")] == true

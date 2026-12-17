@@ -19,20 +19,12 @@ build bump happens once for every addon.
 
 ## Requirements
 
-- LuaJIT (the BLP decoder, the quad backend and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
-- ImageMagick for `.tga`/`.blp` textures and atlas crops
+- LuaJIT (the BLP decoder, the quad painter and the text measurer in `wowproof` use its ffi); Lua 5.1 runs everything else
+- FreeType (`libfreetype.so.6`) for `wowproof`'s text
+- ImageMagick for `.tga`/`.blp` textures, atlas crops and the PNG write. It already pulls in FreeType
 
-`wowproof` paints with one of two backends:
-
-| Backend | Selected by | Needs |
-| --- | --- | --- |
-| `quads` | default | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick (PNG decode and write) |
-| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `rsvg-convert` (librsvg) and fontconfig for PNG proof |
-
-Without LuaJIT or FreeType, `wowproof` warns once and uses `svg`. The `svg`
-backend gets no new features and goes away in the next minor release (see
-`docs/research/raster-backend.md`). ImageMagick and librsvg already pull in
-FreeType.
+Without LuaJIT or FreeType, `Proof.New` stops with an error that names what is
+missing.
 
 ## Running the specs
 
@@ -50,7 +42,7 @@ start after that. The FAIL line names the signal. Signal 9 is usually a memory
 cap or the OOM killer. Under LuaJIT the parent ignores SIGTERM while its
 workers run, so a memory-capped `systemd-run --scope` that stops every process
 still gets the summary and a non-zero exit. Lua 5.1 works as well as LuaJIT, except for
-specs that load the BLP decoder, the quad backend or the text measurer.
+specs that load the BLP decoder, the quad painter or the text measurer.
 
 ## Configuring wowtest
 
@@ -122,7 +114,13 @@ Mock.Advance(2.5)
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
   arguments, refused secrets and protected calls in combat raise errors.
-  `Mock.API.UseSnapshot(path)` switches builds.
+  `Mock.API.UseSnapshot(path)` switches builds. GameTooltip's engine methods
+  that the client's documentation leaves out (`SetOwner`, `AddLine`,
+  `NumLines`, ...) are listed in `Mock.API.UNDOCUMENTED`.
+- A `GameTooltip` keeps its owner and lines (`wowmock/tooltip.lua`):
+  `SetOwner` places it by its anchor type and clears it, each line shows on
+  its `TextLeftN` and `TextRightN` font strings, the tooltip sizes itself to
+  them, and `Hide` drops the owner. Lines do not wrap.
 - `Mock.RunTimers()` runs every pending `C_Timer` callback at once
   (`After`, `NewTimer`, and one tick of each `NewTicker`). Timers Blizzard's
   own code starts while the mock loads it (`SmoothStatusBar.lua`'s ticker) wait
@@ -136,7 +134,7 @@ Mock.Advance(2.5)
   `OnLoop`, `OnPause`, `OnStop` and `OnFinished` on time. Alpha, Translation,
   Scale, Rotation and FlipBook change what the proof draws
   (`Mock.AnimationState(region)`). Rotation turns a texture's or line's own
-  quad counterclockwise around its origin, on the quad backend. Like the
+  quad counterclockwise around its origin. Like the
   client, `GetRect` and anchors ignore animations, and children move and
   scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
@@ -185,9 +183,11 @@ aura buttons loads their files from the pinned source after `Mock.Install()`:
 local Blizzard = require("wowmock.blizzard")
 
 Blizzard.Load("Blizzard_PrivateAurasUI", { files = { "Shared/PrivateAurasTooltip.lua" } })
+Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
+Blizzard.Load("Blizzard_GameTooltip", { files = { "GameTooltip.lua" } })
 Blizzard.Load("Blizzard_AuraContainer", { files = {
 	"Blizzard_AuraContainerShared.lua", "Blizzard_AuraContainerUtil.lua",
-	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml",
+	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml", "Blizzard_AuraButtonTooltip.xml",
 	"Blizzard_CustomAuraButton.lua", "Blizzard_CustomAuraButton.xml",
 } })
 ```
@@ -201,12 +201,25 @@ Blizzard.Load("Blizzard_AuraContainer", { files = {
   icon texture gets the aura's icon, the cooldown its duration, and the proof
   draws both. Without an aura the button hides, as in the client.
 - A native aura container (`CustomAuraContainerTemplate`) makes its buttons
-  from the template once it is loaded. The container stays the mock's own: it
-  assigns no auras to its buttons, and its stand-ins for the dispel, count
-  and duration text methods stay on top of Blizzard's.
+  from the template once it is loaded. Then `SetUnit`, `UpdateAllAuras`,
+  `UNIT_AURA` and the group setters give each enabled group's buttons the
+  unit's auras from `Mock.State`, in order, filtered by the group's filter
+  string and up to its `maxFrameCount`. The other buttons hide. Blizzard's
+  flow layout (`AnchorUtil.FlowLayoutMixin`) places the shown buttons by the
+  group layouts and sizes the container to them; slots stay where their host
+  anchors them. The container ignores sort methods and candidate filters,
+  and its stand-ins for the dispel, count and duration text methods stay on
+  top of Blizzard's. The fixture scenario `auras` draws such a container:
+  `luajit wowproof/cli.lua --config spec/fixtures/proof/wut.config.lua auras --at 3`.
+- `Mock.SetHovered(button)` on a button with an aura shows Blizzard's
+  `AuraButtonTooltip` (`GameTooltipDataMixin`), owned by the button and at its
+  tooltip anchor. Its lines come from the mock's `C_TooltipInfo`: the aura's
+  name in white, then its description (`description` on the aura, else
+  `Mock.spells[spellId].description`). The client's time-left line and other
+  spell lines are not modelled. An aura the unit does not have in `Mock.State`
+  keeps the tooltip hidden.
 - The mock opens no pandemic windows
-  (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil) and has no aura
-  tooltip yet: hovering a button with an aura raises an error.
+  (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil).
 
 ### Game state
 
@@ -310,8 +323,10 @@ Regenerate a snapshot from a wow-ui-source checkout with
    `_Classic`, `-Classic`). XML files load like the client's: scripts and
    includes in document order, virtual frames as templates `CreateFrame` can
    inherit, other frames built with their layers, anchors and scripts. Virtual
-   `<Texture>`, `<FontString>` and `<Line>` elements are templates regions
-   inherit, in XML and through `CreateTexture` and `CreateFontString`.
+   `<Texture>`, `<FontString>`, `<Line>` and `<MaskTexture>` elements are
+   templates regions inherit, in XML and through `CreateTexture`,
+   `CreateFontString` and `CreateMaskTexture`. A `<MaskTexture>` masks the
+   textures its `<MaskedTextures>` name by `childKey`, once its frame is built.
    Frames with `intrinsic="true"` are frame types `CreateFrame` and XML tags
    can name. A host can add its own Lua templates to `Mock.templates`
    (`name -> function(frame)`) and `Mock.regionTemplates`
@@ -330,6 +345,27 @@ Regenerate a snapshot from a wow-ui-source checkout with
      env:
        GITHUB_TOKEN: ${{ github.token }}
    ```
+
+## Upgrading to v0.4.0
+
+v0.4.0 removes wowproof's SVG backend; v0.3.10 is the last release with it
+(see `docs/research/raster-backend.md`). A host that still renders on `svg`
+changes this:
+
+- Remove `backend = "svg"` from `Proof.New` and `WOWPROOF_BACKEND=svg` from
+  scripts and CI. Either one now stops `Proof.New` with an error. Every proof
+  paints quads and writes `<name>.png` and `<name>.quads.txt`.
+- Run the proof with `luajit` and install FreeType (`libfreetype.so.6`).
+  Without them `Proof.New` raises an error instead of falling back to `svg`.
+- Read `entry.quads` (the `.quads.txt` dump) where you read `entry.svg`, and
+  diff the dump instead of the `.svg` file. The `png` option is gone: the PNG
+  is always written.
+- Drop `rsvg-convert` (librsvg) and fontconfig from the host's install steps,
+  unless something else needs them. Keep ImageMagick.
+- `Paint.Render` draws on `wowproof.quads.Context` by default, and the SVG
+  helpers are gone: `Raster.SvgToPng`, `Raster.FontConfig`, `Raster.DataUri`,
+  `Raster.Base64`, `Paint.AffineTransform`, `Paint.TextWidth` and
+  `Paint.Chunks`.
 
 ## Upgrading from v0.2.2 or older
 

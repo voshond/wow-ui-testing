@@ -40,13 +40,13 @@ default (v0.2.0).
 | FreeType (`libfreetype.so.6`) | indirect, through librsvg | loaded through ffi |
 | ImageMagick | `.tga` and `.blp` to PNG, atlas crops | the same, plus PNG decode to RGBA and the PNG write |
 
-FreeType adds no package to CI. `librsvg2-bin` and `imagemagick` already pull
+FreeType adds no package to CI. `imagemagick` already pulls
 in `libfreetype6` on Ubuntu, and `freetype2` is a dependency of librsvg on
 Arch. Ubuntu ships only the versioned `libfreetype.so.6` without
 `libfreetype-dev`, so `glyphs.lua` loads that name when `freetype` fails.
 
-Once the SVG backend is gone, `rsvg-convert` and fontconfig leave the
-requirements. ImageMagick stays. A later task can replace it with a PNG
+Since v0.4.0 the SVG backend is gone, and `rsvg-convert` and fontconfig left
+the requirements and the CI install line. ImageMagick stays. A later task can replace it with a PNG
 decoder and encoder over zlib through ffi.
 
 ## What happens to the SVG output
@@ -57,10 +57,12 @@ decoder and encoder over zlib through ffi.
 2. Done in v0.2.0 (WAP-23): `quads` is the default. `backend = "svg"` and
    `WOWPROOF_BACKEND=svg` still work for that minor version. Without LuaJIT or
    FreeType, `Proof.New` warns once and uses `svg`.
-3. In the next minor release, the SVG backend and its `rsvg-convert` and
-   fontconfig code (`Raster.SvgToPng`, `Raster.FontConfig`) are removed. The
-   `.quads.txt` dump next to each PNG takes the place of the `.svg` file as the
-   readable output for diffs and debugging.
+3. Done in v0.4.0 (WAP-32): the SVG backend and its `rsvg-convert` and
+   fontconfig code (`Raster.SvgToPng`, `Raster.FontConfig`) are removed.
+   v0.3.10 is the last release with SVG. `backend = "svg"` and
+   `WOWPROOF_BACKEND=svg` make `Proof.New` raise an error, and so does a
+   missing LuaJIT or FreeType. The `.quads.txt` dump next to each PNG takes
+   the place of the `.svg` file as the readable output for diffs and debugging.
 
 ## Answers to the open questions
 

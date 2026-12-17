@@ -7,7 +7,7 @@
   (`clientdata/globals/`) are exempt: they hold Blizzard's own identifiers
   (`EditModeUnitFrameSystemMixin`, `BINDING_NAME_SWAPUNITFRAMES`), so check with
   `grep -ri --exclude-dir=snapshots --exclude-dir=globals ...`.
-- Code is Lua 5.1 compatible. Only `wowproof/blp.lua`, the quad backend
+- Code is Lua 5.1 compatible. Only `wowproof/blp.lua`, the quad painter
   (`wowproof/quads.lua`, `rasterize.lua`, `glyphs.lua`) and the text measurer
   (`wowproof/text.lua`), and anything that requires them, may use LuaJIT's ffi.
   wowmock loads the measurer through `pcall(require, ...)` and falls back to

@@ -328,6 +328,11 @@ return function(options)
 		return masks
 	end
 
+	function adapter.Minimap(region)
+		if adapter.Type(region) ~= "Minimap" then return nil end
+		return { mask = State(region).maskTexture or Scene.MINIMAP_MASK }
+	end
+
 	-- Enum.StatusBarFillStyle values, by the names Bar(r) gives.
 	local FILL_STYLES = { [0] = "STANDARD", [1] = "STANDARD_NO_RANGE_FILL", [2] = "CENTER", [3] = "REVERSE" }
 

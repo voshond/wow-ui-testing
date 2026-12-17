@@ -28,7 +28,7 @@ Usage: luajit .wut/wowproof/cli.lua [options] [scenario...]
   --out DIR             write the files to DIR instead of the proof's folder
   --config FILE         host config (default: the first of DEFAULTS)
 
-Prints one line per render with its PNG (or SVG), the tree file, and the
+Prints one line per render with its PNG, the tree file, and the
 widget calls the mock recorded but does not implement. Exits 1 when a
 scenario fails, 2 on a usage or config error.]]
 USAGE = USAGE:gsub("DEFAULTS", table.concat(Config.DEFAULT_FILES, ", "))

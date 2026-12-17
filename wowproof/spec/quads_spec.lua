@@ -5,13 +5,7 @@ local Rasterize = require("wowproof.rasterize")
 local Glyphs = require("wowproof.glyphs")
 local FakeScene = require("wowproof.spec.fake_scene")
 
-local function SystemFont()
-	local pipe = io.popen("fc-match -f '%{file}' sans 2>/dev/null")
-	local file = pipe and pipe:read("*a")
-	if pipe then pipe:close() end
-	if file and file:match("%.[ot]tf$") then return file end
-	return nil
-end
+local SystemFont = require("wowproof.spec.system_font")
 
 describe("wowproof quads", function()
 	local scene, frame

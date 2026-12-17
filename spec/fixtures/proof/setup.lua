@@ -14,7 +14,6 @@ return {
 				globals = _G,
 			}),
 			outDir = ".proof/fixture",
-			png = false,
 			title = "Fixture",
 		})
 	end,

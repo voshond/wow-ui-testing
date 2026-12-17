@@ -49,7 +49,7 @@ describe("wowproof render cli", function()
 		assert.is_true(Has(Run("pan --out " .. dir), "2 snapshots, 0 failed\n"))
 		local output, code = Run("--out " .. dir)
 		assert.equals(0, code, output)
-		assert.is_true(Has(output, "3 snapshots, 0 failed: " .. dir .. "/index.html"), output)
+		assert.is_true(Has(output, "4 snapshots, 0 failed: " .. dir .. "/index.html"), output)
 	end)
 
 	it("writes the frame tree with --tree and the overlay with --debug", function()
@@ -66,12 +66,11 @@ describe("wowproof render cli", function()
 		assert.is_true(Has(quads, "pos=20,28,20,44,182,28,182,44"), quads)
 	end)
 
-	it("draws the debug overlay into the SVG on the svg backend", function()
-		local output, code = Run("panel --debug --out " .. dir, nil, "WOWPROOF_BACKEND=svg ")
-		assert.equals(0, code, output)
-		local svg = Raster.Read(dir .. "/panel.svg")
-		assert.is_true(Has(svg, 'fill="rgb(255,0,0)" fill-opacity="0.8"'), svg)
-		assert.is_true(Has(svg, 'width="3" height="3" fill="rgb(0,255,0)"'), svg)
+	it("fails with one clear error when WOWPROOF_BACKEND selects the removed svg backend", function()
+		local output, code = Run("panel --out " .. dir, nil, "WOWPROOF_BACKEND=svg ")
+		assert.is_true(code ~= 0, output)
+		assert.is_true(Has(output, "the svg backend is gone since v0.4.0 (v0.3.10 was the last release with it)"), output)
+		assert.is_false(Raster.Exists(dir .. "/panel.png"), output)
 	end)
 
 	it("advances the mock clock with --at before the render", function()
@@ -93,6 +92,26 @@ describe("wowproof render cli", function()
 		Run("pulse --at 1 --out " .. dir)
 		local peak = Raster.Read(dir .. "/pulse.quads.txt")
 		assert.is_true(Has(peak, "pos=20,20,20,80,80,20,80,80 uv=0,0,0,1,1,0,1,1 colors=1,0.5,0,1/"), peak)
+	end)
+
+	it("draws a native aura container's icons with swipes that --at moves", function()
+		-- Swipe triangles have three corners; rectangles have four.
+		local function Triangles(quads)
+			local count = 0
+			for pos in quads:gmatch("pos=([%d.,-]+)") do
+				if select(2, pos:gsub(",", "")) == 5 then count = count + 1 end
+			end
+			return count
+		end
+		local output, code = Run("auras --tree --at 1 --out " .. dir)
+		assert.equals(0, code, output)
+		local tree = Raster.Read(dir .. "/auras.tree.txt")
+		assert.is_true(Has(tree, "anchor TOPLEFT to FixtureAuras TOPLEFT 72,0"), tree)
+		assert.is_true(Has(tree, "AuraContainer FixtureAuras  x=20 y=20 w=104 h=32"), tree)
+		local early = Triangles(Raster.Read(dir .. "/auras.quads.txt"))
+		Run("auras --at 3 --out " .. dir)
+		local late = Triangles(Raster.Read(dir .. "/auras.quads.txt"))
+		assert.is_true(late > 0 and late < early, early .. " then " .. late)
 	end)
 
 	it("rejects unknown scenarios, options and configs without a proof section", function()

@@ -3,6 +3,7 @@ local Mock = Helpers.Mock
 local Proof = require("wowproof")
 local Raster = require("wowproof.raster")
 local MockState = require("wowproof.adapters.mock_state")
+local Scene = require("wowproof.scene")
 
 describe("wowproof on wowmock", function()
 	it("renders a frame built on the mock through the mock_state adapter", function()
@@ -17,12 +18,13 @@ describe("wowproof on wowmock", function()
 		assert.same({ min = 0, max = 100, value = 25, reverse = false, rotatesTexture = false, color = { 0, 1, 0, 1 },
 			file = "Interface\\Buttons\\WHITE8X8" }, adapter.Bar(bar))
 		local dir = io.popen("mktemp -d"):read("*l")
-		local proof = Proof.New({ adapter = adapter, outDir = dir, png = false, backend = "svg", title = "wowmock" })
+		local proof = Proof.New({ adapter = adapter, outDir = dir, title = "wowmock" })
 		local entry = proof:Snapshot(bar, "sample bar")
-		local svg = Raster.Read(entry.svg)
+		local quads = Raster.Read(entry.quads)
+		local png = Raster.Exists(entry.png)
 		os.execute("rm -rf " .. Raster.Quote(dir))
-		assert.is_not_nil(svg:find("<svg", 1, true))
-		assert.is_not_nil(svg:find('width="30" height="16" fill="rgb(0,255,0)"', 1, true), svg)
+		assert.is_true(png)
+		assert.is_not_nil(quads:find("colors=0,1,0,1/0,1,0,1/0,1,0,1/0,1,0,1 ", 1, true), quads)
 	end)
 
 	it("moves a SetTimerDuration bar with the mock clock", function()
@@ -149,6 +151,56 @@ describe("wowproof on wowmock", function()
 			assert.same({}, adapter.Masks(icon))
 		end)
 
+		it("builds XML masks and adds them to the textures <MaskedTextures> names", function()
+			local Xml = require("wowmock.xml")
+			Xml.Load(Xml.Parse([[<Ui>
+	<MaskTexture name="XmlRoundMask" file="Interface\CharacterFrame\TempPortraitAlphaMask" hWrapMode="CLAMPTOBLACKADDITIVE" vWrapMode="CLAMPTOBLACKADDITIVE" virtual="true"/>
+	<Frame name="XmlMaskFrame" parent="UIParent">
+		<Size x="16" y="16"/>
+		<Layers>
+			<Layer level="ARTWORK">
+				<MaskTexture parentKey="CircleMask" file="Interface\CharacterFrame\TempPortraitAlphaMask" hWrapMode="CLAMPTOBLACKADDITIVE" vWrapMode="CLAMPTOBLACKADDITIVE">
+					<Anchors>
+						<Anchor point="TOPLEFT" relativeKey="$parent.Icon" x="1" y="-1"/>
+						<Anchor point="BOTTOMRIGHT" relativeKey="$parent.Icon"/>
+					</Anchors>
+					<MaskedTextures>
+						<MaskedTexture childKey="Icon"/>
+						<MaskedTexture childKey="Inner.Glow"/>
+					</MaskedTextures>
+				</MaskTexture>
+				<Texture parentKey="Icon" setAllPoints="true"><Color r="1" g="1" b="1"/></Texture>
+				<MaskTexture parentKey="AtlasMask" atlas="CircleMaskScalable" hWrapMode="CLAMP" vWrapMode="CLAMPTOWHITE"/>
+				<MaskTexture parentKey="Inherited" inherits="XmlRoundMask" setAllPoints="true">
+					<MaskedTextures><MaskedTexture childKey="Icon"/></MaskedTextures>
+				</MaskTexture>
+			</Layer>
+		</Layers>
+		<Frames>
+			<Frame parentKey="Inner" setAllPoints="true">
+				<Layers><Layer><Texture parentKey="Glow"/></Layer></Layers>
+			</Frame>
+		</Frames>
+	</Frame>
+</Ui>]]), "masks.xml", function() end)
+			local xmlFrame = XmlMaskFrame
+			local circle = xmlFrame.CircleMask
+			assert.equals("MaskTexture", circle:GetObjectType())
+			assert.equals("ARTWORK", circle.__state.layer)
+			assert.same({ file = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+				wrapH = "CLAMPTOBLACKADDITIVE", wrapV = "CLAMPTOBLACKADDITIVE" },
+				{ file = adapter.Texture(circle).file, wrapH = adapter.Texture(circle).wrapH, wrapV = adapter.Texture(circle).wrapV })
+			assert.same({ "TOPLEFT", xmlFrame.Icon, "TOPLEFT", 1, -1 }, { circle:GetPoint(1) })
+			assert.same({ circle, xmlFrame.Inherited }, adapter.Masks(xmlFrame.Icon))
+			assert.same({ circle }, adapter.Masks(xmlFrame.Inner.Glow))
+			assert.same({ "CLAMP", "CLAMPTOWHITE" }, { adapter.Texture(xmlFrame.AtlasMask).wrapH, adapter.Texture(xmlFrame.AtlasMask).wrapV })
+			assert.equals("CLAMPTOBLACKADDITIVE", adapter.Texture(xmlFrame.Inherited).wrapH)
+			assert.equals("Interface\\CharacterFrame\\TempPortraitAlphaMask", xmlFrame.Inherited:GetTexture())
+			-- Lua's CreateMaskTexture takes the same template.
+			local made = xmlFrame:CreateMaskTexture(nil, "ARTWORK", "XmlRoundMask")
+			assert.equals("CLAMPTOBLACKADDITIVE", adapter.Texture(made).wrapV)
+		end)
+
 		it("renders a masked texture round on the quad backend", function()
 			local Layout = require("wowproof.layout")
 			local Paint = require("wowproof.paint")
@@ -163,6 +215,65 @@ describe("wowproof on wowmock", function()
 			local rgba, width = Rasterize.Render(scene, 1)
 			assert.equals(0, rgba:byte(1))
 			assert.equals(255, rgba:byte((8 * width + 8) * 4 + 1))
+		end)
+	end)
+
+	describe("the minimap's mask", function()
+		local adapter
+
+		before_each(function()
+			Mock.Install()
+			Mock.InstallUI()
+			adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
+			Minimap:SetSize(40, 40)
+			Minimap:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		end)
+
+		-- The Minimap on the quad backend, with a child button at its corner.
+		local function Render()
+			local Layout = require("wowproof.layout")
+			local Paint = require("wowproof.paint")
+			local Quads = require("wowproof.quads")
+			local Rasterize = require("wowproof.rasterize")
+			local button = CreateFrame("Frame", nil, Minimap)
+			button:SetSize(4, 4)
+			button:SetPoint("TOPLEFT", Minimap, "TOPLEFT", 0, 0)
+			local icon = button:CreateTexture(nil, "ARTWORK")
+			icon:SetColorTexture(1, 0, 0, 1)
+			icon:SetAllPoints(button)
+			local scene = Paint.Render({
+				adapter = adapter, root = Minimap, layout = Layout.New(adapter, { width = 400, height = 300 }),
+				pad = 0, context = Quads.Context, background = "#000000",
+			})
+			local rgba, width = Rasterize.Render(scene, 1)
+			return function(x, y) return rgba:byte((y * width + x) * 4 + 1, (y * width + x) * 4 + 3) end
+		end
+
+		it("keeps the mask file, round by default like the client", function()
+			assert.equals("Minimap", Minimap:GetObjectType())
+			assert.is_true(Minimap:IsObjectType("Frame"))
+			assert.equals(Scene.MINIMAP_MASK, adapter.Minimap(Minimap).mask)
+			Minimap:SetMaskTexture("Interface\\Buttons\\WHITE8X8")
+			assert.equals("Interface\\Buttons\\WHITE8X8", adapter.Minimap(Minimap).mask)
+			assert.is_nil(adapter.Minimap(UIParent))
+		end)
+
+		it("draws the map round through TempPortraitAlphaMask", function()
+			Minimap:SetMaskTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+			local Pixel = Render()
+			local Paint = require("wowproof.paint")
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(20, 20)))
+			-- Outside the circle the map is gone, but the child button stays whole.
+			assert.same({ 0, 0, 0 }, { Pixel(36, 36) })
+			assert.same({ 255, 0, 0 }, { Pixel(1, 1) })
+		end)
+
+		it("draws the map square through a solid file", function()
+			Minimap:SetMaskTexture("Interface\\Buttons\\WHITE8X8")
+			local Pixel = Render()
+			local Paint = require("wowproof.paint")
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(36, 36)))
+			assert.equals(math.floor(Paint.MINIMAP_COLOR[1] * 255 + 0.5), (Pixel(20, 20)))
 		end)
 	end)
 

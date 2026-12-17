@@ -8,6 +8,8 @@ local Paint = {}
 local DEFAULT_BAR_COLOR = { 0.2, 0.7, 0.3, 1 }
 local DEFAULT_TEXT_COLOR = { 1, 1, 1, 1 }
 local PLACEHOLDER_COLOR = { 0.42, 0.45, 0.5, 0.25 }
+-- A Minimap's map: the client draws terrain, the renderer one plain colour.
+local MINIMAP_COLOR = { 0.33, 0.38, 0.27, 1 }
 
 local function Number(value)
 	if math.abs(value) < 0.005 then return "0" end
@@ -27,13 +29,6 @@ local function Clamp(value)
 	return value
 end
 
-local function Rgb(color)
-	return string.format("rgb(%d,%d,%d)",
-		math.floor(Clamp(color[1] or 0) * 255 + 0.5),
-		math.floor(Clamp(color[2] or 0) * 255 + 0.5),
-		math.floor(Clamp(color[3] or 0) * 255 + 0.5))
-end
-
 local function Multiply(color, tint)
 	if not tint then return color end
 	return {
@@ -42,15 +37,6 @@ local function Multiply(color, tint)
 		(color[3] or 1) * (tint[3] or 1),
 		(color[4] or 1) * (tint[4] or 1),
 	}
-end
-
-local function RectAttributes(rect)
-	return string.format('x="%s" y="%s" width="%s" height="%s"',
-		Number(rect.left), Number(rect.top), Number(math.max(rect.width, 0)), Number(math.max(rect.height, 0)))
-end
-
-local function Fill(color, alpha)
-	return string.format('fill="%s" fill-opacity="%s"', Rgb(color), Number(Clamp((color[4] or 1) * alpha)))
 end
 
 local function Union(a, b)
@@ -75,19 +61,11 @@ local function Contains(outer, inner)
 		and inner.top + inner.height <= outer.top + outer.height
 end
 
+-- What every paint context shares: paint order, visibility, clipping,
+-- texture coordinates, nine-slice and masks. wowproof.quads.Context adds the
+-- drawing primitives (FillRect, DrawImagePiece, DrawText, Finish and the rest).
 local Context = {}
 Context.__index = Context
-
-function Context:Define(markup)
-	self.nextId = self.nextId + 1
-	local id = "d" .. self.nextId
-	self.defs[#self.defs + 1] = markup:gsub("{id}", id)
-	return id
-end
-
-function Context:Emit(markup)
-	self.body[#self.body + 1] = markup
-end
 
 function Context:Visible(region)
 	local node = region
@@ -171,14 +149,6 @@ function Context:Clip(region)
 	return clip
 end
 
-function Context:ClipPath(clip)
-	local key = string.format("%s,%s,%s,%s", Number(clip.left), Number(clip.top), Number(clip.width), Number(clip.height))
-	if not self.clipIds[key] then
-		self.clipIds[key] = self:Define(string.format('<clipPath id="{id}"><rect %s/></clipPath>', RectAttributes(clip)))
-	end
-	return self.clipIds[key]
-end
-
 function Context:Strata(region)
 	local node = region
 	while node do
@@ -217,25 +187,6 @@ function Context:Collect(region, out)
 	return out
 end
 
-local GRADIENT = '<linearGradient id="{id}" x1="%s" y1="%s" x2="%s" y2="%s">'
-	.. '<stop offset="0" stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="%s"/>'
-	.. '</linearGradient>'
-
-function Context:ImageDef(key, load)
-	local cached = self.images[key]
-	if cached ~= nil then return cached or nil end
-	local href, width, height, rect, tiles = load()
-	if not href then
-		self.images[key] = false
-		return nil
-	end
-	local id = self:Define(string.format('<image id="{id}" width="%s" height="%s" preserveAspectRatio="none" href="%s"/>',
-		Number(width or 1), Number(height or 1), href))
-	local image = { id = id, width = width, height = height, rect = rect, tiles = tiles }
-	self.images[key] = image
-	return image
-end
-
 local function AtlasCoords(coords, rect)
 	if not coords or #coords < 4 then return nil end
 	local width, height = rect.right - rect.left, rect.bottom - rect.top
@@ -259,12 +210,6 @@ function Context:TextureImage(texture)
 	local file = texture.file
 	if not file then return nil end
 	return self:ImageDef(file, function() return self.image(file) end), texture.texCoords
-end
-
-function Context:DrawImagePiece(image, target, source)
-	if target.width <= 0 or target.height <= 0 or source.width <= 0 or source.height <= 0 then return end
-	self:Emit(string.format('<svg %s viewBox="%s %s %s %s" preserveAspectRatio="none" overflow="hidden"><use href="#%s"/></svg>',
-		RectAttributes(target), Number(source.left), Number(source.top), Number(source.width), Number(source.height), image.id))
 end
 
 local function SourceRect(coords, width, height)
@@ -374,29 +319,6 @@ local function NeedsAffine(coords)
 end
 Paint.NeedsAffine = NeedsAffine
 
-local MAX_TILE = 8192
-
-local function AffineTransform(rect, coords, width, height)
-	local upperLeft, lowerLeft, upperRight = Corners(coords)
-	local ax, ay = upperRight[1] - upperLeft[1], upperRight[2] - upperLeft[2]
-	local bx, by = lowerLeft[1] - upperLeft[1], lowerLeft[2] - upperLeft[2]
-	local det = ax * by - bx * ay
-	if math.abs(det) < 1e-9 then return nil end
-	local w, h = rect.width, rect.height
-	local tileWidth = math.sqrt((w * by / det) ^ 2 + (h * ay / det) ^ 2)
-	local tileHeight = math.sqrt((w * bx / det) ^ 2 + (h * ax / det) ^ 2)
-	if tileWidth < 0.01 or tileHeight < 0.01 or tileWidth > MAX_TILE or tileHeight > MAX_TILE then return nil end
-	return {
-		w * by / det / width,
-		h * -ay / det / width,
-		w * -bx / det / height,
-		h * ax / det / height,
-		rect.left - w * (by * upperLeft[1] - bx * upperLeft[2]) / det,
-		rect.top - h * (ax * upperLeft[2] - ay * upperLeft[1]) / det,
-	}
-end
-Paint.AffineTransform = AffineTransform
-
 -- Like SetHorizTile and SetVertTile (and an atlas that tiles), the texture
 -- coordinates of a tiling texture: it repeats at one texel per UI unit of its
 -- region (texture.scale per texel on screen). Nil when it doesn't tile.
@@ -442,18 +364,6 @@ local function SliceSpans(start, length, sourceLength, low, high, texel, tiled)
 	return spans
 end
 
-function Context:DrawImageAffine(image, rect, coords)
-	if rect.width <= 0 or rect.height <= 0 then return end
-	local matrix = AffineTransform(rect, coords, image.width, image.height)
-	if not matrix then return end
-	local values = {}
-	for index, value in ipairs(matrix) do values[index] = string.format("%.6g", value) end
-	local id = self:Define(string.format(
-		'<pattern id="{id}" patternUnits="userSpaceOnUse" width="%s" height="%s" patternTransform="matrix(%s)"><use href="#%s"/></pattern>',
-		Number(image.width), Number(image.height), table.concat(values, " "), image.id))
-	self:Emit(string.format('<rect %s fill="url(#%s)"/>', RectAttributes(rect), id))
-end
-
 function Context:DrawNineSlice(image, slice, rect, texel, tiled)
 	texel = texel or 1
 	local columns = SliceSpans(rect.left, rect.width, image.width, slice[1] or 0, slice[3] or 0, texel, tiled)
@@ -493,108 +403,48 @@ function Context:DrawTexture(region, rect, alpha)
 	local bar = self.adapter.FillOf and self.adapter.FillOf(region)
 	if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
 	texture = copy
-	local masked = self:PushMasks(region)
+	local masked = self:PushMasks(self:Masks(region))
 	self:PaintTexture(texture, rect, alpha, corners)
 	if masked then self:PopMasks() end
 end
 
--- The masks on a texture region, each { rect, image, coords, shape, alpha,
--- wrapH, wrapV }, or nil for none. `image` and `coords` are nil for a mask
+-- One mask { rect, image, coords, shape, alpha, wrapH, wrapV } from a mask
+-- texture's rect and texture. `image` and `coords` are nil for a mask
 -- without art; `shape` ("ellipse" for the client's round mask files, else
 -- "rect") is what it draws then.
+function Context:Mask(rect, texture)
+	local image, coords
+	if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
+	return {
+		rect = rect,
+		image = image and image.width and image or nil,
+		coords = coords,
+		shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
+		alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
+		wrapH = texture.wrapH,
+		wrapV = texture.wrapV,
+	}
+end
+
+-- The masks on a texture region (see Context:Mask), or nil for none.
 function Context:Masks(region)
 	local list = self.adapter.Masks and self.adapter.Masks(region)
 	if not list or #list == 0 then return nil end
 	local masks = {}
 	for _, mask in ipairs(list) do
 		local rect = self.layout:Rect(mask)
-		local texture = self.adapter.Texture(mask) or {}
-		if rect then
-			local image, coords
-			if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
-			masks[#masks + 1] = {
-				rect = rect,
-				image = image and image.width and image or nil,
-				coords = coords,
-				shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
-				alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
-				wrapH = texture.wrapH,
-				wrapV = texture.wrapV,
-			}
-		end
+		if rect then masks[#masks + 1] = self:Mask(rect, self.adapter.Texture(mask) or {}) end
 	end
 	return #masks > 0 and masks or nil
 end
 
--- Drawing primitives. Everything above them (paint order, clipping, texture
--- coordinates, nine-slice, text layout) is shared; a backend overrides these.
-
-local function BlendStyle(blend)
-	return blend == "ADD" and ' style="mix-blend-mode:screen"' or ""
-end
-
-function Context:FillRect(rect, color, alpha, blend)
-	self:Emit(string.format('<rect %s %s%s/>', RectAttributes(rect), Fill(color, alpha), BlendStyle(blend)))
-end
-
--- A quad with corners (8 values: upper left, lower left, upper right, lower
--- right) in corner colours. The SVG backend fills it with the first colour.
-function Context:FillQuad(corners, colors, alpha, blend)
-	local points = {}
-	for _, index in ipairs({ 1, 5, 7, 3 }) do points[#points + 1] = Number(corners[index]) .. "," .. Number(corners[index + 1]) end
-	self:Emit(string.format('<polygon points="%s" %s%s/>', table.concat(points, " "), Fill(colors[1], alpha), BlendStyle(blend)))
-end
-
--- An image mapped onto a quad's corners. The SVG backend draws its outline
--- in the placeholder colour; clamp (else it repeats) is for the quad backend.
-function Context:DrawImageQuad(image, corners, coords, clamp)
-	self:FillQuad(corners, { PLACEHOLDER_COLOR }, 1)
-end
-
-function Context:FillGradient(rect, from, to, vertical, alpha, blend)
-	local id = self:Define(string.format(GRADIENT,
-		"0", vertical and "1" or "0", vertical and "0" or "1", "0",
-		Rgb(from), Number(Clamp((from[4] or 1) * alpha)), Rgb(to), Number(Clamp((to[4] or 1) * alpha))))
-	self:Emit(string.format('<rect %s fill="url(#%s)"%s/>', RectAttributes(rect), id, BlendStyle(blend)))
-end
-
--- group = { alpha, tint, blend, desaturation, gradient = { from, to, vertical,
--- rect } } for the image pieces drawn until EndGroup. SVG ignores the gradient.
-function Context:BeginGroup(group)
-	local filter = ""
-	local tint = group.tint
-	if tint then
-		local id = self:Define(string.format(
-			'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="%s 0 0 0 0 0 %s 0 0 0 0 0 %s 0 0 0 0 0 %s 0"/></filter>',
-			Number(tint[1] or 1), Number(tint[2] or 1), Number(tint[3] or 1), Number(tint[4] or 1)))
-		filter = string.format(' filter="url(#%s)"', id)
-	elseif group.desaturation then
-		local id = self:Define(string.format(
-			'<filter id="{id}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="%s"/></filter>',
-			Number(1 - group.desaturation)))
-		filter = string.format(' filter="url(#%s)"', id)
-	end
-	self:Emit(string.format('<g opacity="%s"%s%s>', Number(Clamp(group.alpha)), filter, BlendStyle(group.blend)))
-end
-
-function Context:EndGroup()
-	self:Emit("</g>")
-end
-
--- Masks apply to what a texture draws until PopMasks. The SVG backend draws
--- no masks: PushMasks returns whether it pushed any.
-function Context:PushMasks()
-	return false
-end
-
-function Context:PopMasks() end
-
-function Context:PushClip(clip)
-	self:Emit(string.format('<g clip-path="url(#%s)">', self:ClipPath(clip)))
-end
-
-function Context:PopClip()
-	self:Emit("</g>")
+-- The map a Minimap frame shows, in MINIMAP_COLOR, through its mask file:
+-- round for the client's round masks, square for a solid file. Like the
+-- client, the mask shapes only the map, not the Minimap's child frames.
+function Context:DrawMinimap(info, rect, alpha)
+	local masked = self:PushMasks({ self:Mask(rect, { file = info.mask }) })
+	self:FillRect(rect, MINIMAP_COLOR, alpha)
+	if masked then self:PopMasks() end
 end
 
 -- Greys a colour by its luma, like the client's desaturation. It is linear in
@@ -617,8 +467,8 @@ function Context:FillShape(rect, corners, color, alpha, blend)
 end
 
 -- Paints a texture over its rect, or over quad corners (a line's) when given.
--- A backend that sets tintsGradients multiplies a file texture by its
--- gradient, like the client; the others fill the gradient in its place.
+-- Like the client, a gradient multiplies a file texture; without one it fills
+-- the gradient in the texture's place.
 function Context:PaintTexture(texture, rect, alpha, corners)
 	local blend = texture.blend
 	local desaturation = Clamp(texture.desaturation or 0)
@@ -626,7 +476,7 @@ function Context:PaintTexture(texture, rect, alpha, corners)
 	local vertical = gradient ~= nil and gradient.orientation == "VERTICAL"
 	local solid = texture.color or (Scene.IsSolidFile(texture.file) and { 1, 1, 1, 1 })
 	local image, coords
-	if not solid and (not gradient or self.tintsGradients) then image, coords = self:TextureImage(texture) end
+	if not solid then image, coords = self:TextureImage(texture) end
 	if gradient and not image then
 		local base = solid or { 1, 1, 1, 1 }
 		local from = Grey(Multiply(base, gradient.from), desaturation)
@@ -680,11 +530,6 @@ function Context:PaintTexture(texture, rect, alpha, corners)
 	end
 end
 
-function Context:DrawPlaceholder(rect, alpha, title)
-	self:Emit(string.format('<rect %s %s stroke="%s" stroke-opacity="0.5" stroke-dasharray="2 2"><title>%s</title></rect>',
-		RectAttributes(rect), Fill(PLACEHOLDER_COLOR, alpha), Rgb(PLACEHOLDER_COLOR), Escape(title)))
-end
-
 local function CoverRect(source, target)
 	if source.width <= 0 or source.height <= 0 or target.width <= 0 or target.height <= 0 then return source end
 	local aspect = target.width / target.height
@@ -730,9 +575,6 @@ function Context:DrawModel(region, rect, alpha)
 	self:EndGroup()
 end
 
--- The SVG backend draws no cooldowns; the quad backend does.
-function Context:DrawCooldown() end
-
 function Context:DrawBar(region, alpha)
 	local bar = self.adapter.Bar(region)
 	local fill = bar and self.layout:FillRect(region)
@@ -741,38 +583,9 @@ function Context:DrawBar(region, alpha)
 	self:FillRect(fill, color, alpha)
 end
 
-local ANCHORS = { LEFT = "start", CENTER = "middle", RIGHT = "end" }
-
-local GLYPH_WIDTH = 0.62
-
-local Segments = Markup.Segments
-Paint.Segments = Segments
+Paint.Segments = Markup.Segments
 Paint.InlineTexture = Markup.InlineTexture
 Paint.InlineAtlas = Markup.InlineAtlas
-
-local GLYPH_CLASSES = {
-	{ "[ ijlI%.,:;'!|]", 0.28 },
-	{ "[ft%(%)%[%]r]", 0.36 },
-	{ "%d", 0.56 },
-	{ "[%l%-]", 0.52 },
-	{ "[%uw]", 0.66 },
-}
-
-local function TextWidth(text, size)
-	local width = 0
-	for glyph in text:gmatch("[^\128-\191][\128-\191]*") do
-		local factor = GLYPH_WIDTH
-		for _, class in ipairs(GLYPH_CLASSES) do
-			if glyph:find("^" .. class[1] .. "$") then
-				factor = class[2]
-				break
-			end
-		end
-		width = width + factor * size
-	end
-	return width
-end
-Paint.TextWidth = TextWidth
 
 function Context:IconSize(icon, size)
 	local height = icon.height or size
@@ -780,108 +593,6 @@ function Context:IconSize(icon, size)
 	local image = icon.texture.atlas and self:TextureImage(icon.texture)
 	if image and image.width and image.height and image.height > 0 then return height * image.width / image.height, height end
 	return height, height
-end
-
-local function Chunks(segments)
-	local chunks, current = {}, nil
-	for _, segment in ipairs(segments) do
-		if segment.icon then
-			chunks[#chunks + 1] = { icon = segment.icon }
-			current = nil
-		else
-			if not current then
-				current = { segments = {} }
-				chunks[#chunks + 1] = current
-			end
-			current.segments[#current.segments + 1] = segment
-		end
-	end
-	return chunks
-end
-
-function Context:TextMarkup(x, y, style, anchor, spans, extra)
-	-- xml:space keeps the spaces at colour-run edges ("Thrall |r|cff..Guild Master").
-	return string.format(
-		'<text xml:space="preserve" x="%s" y="%s" font-family="%s" font-weight="%d" font-size="%s" text-anchor="%s" dominant-baseline="central"%s%s>%s</text>',
-		Number(x), Number(y), Escape(style.family or "sans-serif"), style.weight or 400, Number(style.size),
-		anchor, style.stroke, extra or "", table.concat(spans))
-end
-
-local function Spans(segments, alpha)
-	local spans = {}
-	for _, segment in ipairs(segments) do
-		spans[#spans + 1] = string.format('<tspan %s>%s</tspan>', Fill(segment[2], alpha), Escape(segment[1]))
-	end
-	return spans
-end
-
-function Context:DrawInlineText(chunks, rect, y, justify, style, alpha)
-	local size = style.size
-	local total = 0
-	for _, chunk in ipairs(chunks) do
-		if chunk.icon then
-			local width, height = self:IconSize(chunk.icon, size)
-			chunk.width, chunk.height = width, height
-			chunk.advance = width + math.max(chunk.icon.x, 0)
-		else
-			chunk.advance = 0
-			for _, segment in ipairs(chunk.segments) do chunk.advance = chunk.advance + TextWidth(segment[1], size) end
-		end
-		total = total + chunk.advance
-	end
-	local cursor = rect.left
-	if justify == "CENTER" then cursor = rect.left + (rect.width - total) / 2 elseif justify == "RIGHT" then cursor = rect.left + rect.width - total end
-	for _, chunk in ipairs(chunks) do
-		if chunk.icon then
-			local target = { left = cursor + chunk.icon.x, top = y - chunk.height / 2 - chunk.icon.y, width = chunk.width, height = chunk.height }
-			self:PaintTexture(chunk.icon.texture, target, alpha)
-		elseif chunk.advance > 0 then
-			self:Emit(self:TextMarkup(cursor, y, style, "start", Spans(chunk.segments, alpha),
-				string.format(' textLength="%s" lengthAdjust="spacing"', Number(chunk.advance))))
-		end
-		cursor = cursor + chunk.advance
-	end
-end
-
-function Context:DrawText(region, rect, alpha, text)
-	text = text or self.adapter.Text(region)
-	if not text or text.text == nil or tostring(text.text) == "" then return end
-	local size = text.size or 12
-	local justify = text.justifyH or "CENTER"
-	local y = rect.top + rect.height / 2
-	if text.justifyV == "TOP" then y = rect.top + size / 2 elseif text.justifyV == "BOTTOM" then y = rect.top + rect.height - size / 2 end
-	local flags = text.flags or ""
-	local stroke = ""
-	if flags:find("OUTLINE", 1, true) then
-		stroke = string.format(' stroke="#000" stroke-width="%s" stroke-linejoin="round" paint-order="stroke"',
-			Number(flags:find("THICK", 1, true) and size * 0.2 or size * 0.12))
-	end
-	local family, weight = self.font(text.font)
-	local style = { family = family, weight = weight, size = size, stroke = stroke }
-	local segments = Segments(tostring(text.text), text.color or DEFAULT_TEXT_COLOR)
-	local chunks = Chunks(segments)
-	local hasIcon = false
-	for _, chunk in ipairs(chunks) do hasIcon = hasIcon or chunk.icon ~= nil end
-	if hasIcon then
-		self:DrawInlineText(chunks, rect, y, justify, style, alpha)
-		return
-	end
-	local x = rect.left
-	if justify == "CENTER" then x = rect.left + rect.width / 2 elseif justify == "RIGHT" then x = rect.left + rect.width end
-	self:Emit(self:TextMarkup(x, y, style, ANCHORS[justify] or "middle", Spans(segments, alpha)))
-end
-
-function Context:Finish(view, width, height, background)
-	local out = {
-		string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="%s %s %s %s">',
-			width, height, Number(view.left), Number(view.top), Number(width), Number(height)),
-	}
-	if #self.defs > 0 then out[#out + 1] = "<defs>" .. table.concat(self.defs) .. "</defs>" end
-	out[#out + 1] = string.format('<rect x="%s" y="%s" width="%d" height="%d" fill="%s"/>',
-		Number(view.left), Number(view.top), width, height, background)
-	for _, markup in ipairs(self.body) do out[#out + 1] = markup end
-	out[#out + 1] = "</svg>\n"
-	return table.concat(out, "\n")
 end
 
 -- The four edges of `rect` as rects `thickness` wide.
@@ -896,7 +607,7 @@ end
 
 local DEBUG_BORDER, DEBUG_ANCHOR = { 1, 0, 0, 0.8 }, { 0, 1, 0, 1 }
 
--- Debug overlay, drawn with the backend's FillRect: a red border around the
+-- Debug overlay, drawn with the context's FillRect: a red border around the
 -- region and a green dot on each of its own anchor points (TOPLEFT and
 -- BOTTOMRIGHT for SetAllPoints).
 function Context:DrawDebug(region, rect)
@@ -919,17 +630,12 @@ function Paint.Render(options)
 		root = root,
 		image = options.image or function() return nil end,
 		atlas = options.atlas or function() return nil end,
-		font = options.font or function() return nil end,
 		fontFile = options.fontFile or function() return nil end,
 		model = options.model or function() return nil end,
 		file = options.file or function() return nil end,
-		defs = {},
-		body = {},
 		images = {},
 		clips = {},
-		clipIds = {},
-		nextId = 0,
-	}, options.context or Context)
+	}, options.context or require("wowproof.quads").Context)
 	local rootRect = layout:Rect(root)
 	if not rootRect then error("wowproof: the region has no resolvable position", 2) end
 	if not adapter.Shown(root) then error("wowproof: the region is hidden", 2) end
@@ -965,6 +671,8 @@ function Paint.Render(options)
 			context:DrawModel(entry.region, entry.rect, entry.alpha)
 		elseif kind == "Cooldown" then
 			context:DrawCooldown(entry.region, entry.rect, entry.alpha)
+		elseif adapter.Minimap and adapter.Minimap(entry.region) then
+			context:DrawMinimap(adapter.Minimap(entry.region), entry.rect, entry.alpha)
 		elseif not adapter.FillOf and not Scene.IsRegion(adapter, entry.region) then
 			context:DrawBar(entry.region, entry.alpha)
 		end
@@ -985,12 +693,12 @@ function Paint.Render(options)
 end
 
 Paint.Context = Context
-Paint.Chunks = Chunks
 Paint.Multiply = Multiply
 Paint.Clamp = Clamp
 Paint.Intersect = Intersect
 Paint.Edges = Edges
 Paint.DEFAULT_TEXT_COLOR = DEFAULT_TEXT_COLOR
 Paint.PLACEHOLDER_COLOR = PLACEHOLDER_COLOR
+Paint.MINIMAP_COLOR = MINIMAP_COLOR
 
 return Paint

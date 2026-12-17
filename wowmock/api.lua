@@ -6,7 +6,8 @@ Lua hosts (lupa) can load it with dofile. The mock's behaviour is hand-written; 
 honest:
 
   - widget methods must be documented for the object's type, or defined by a
-    Blizzard Lua mixin (templates such as BackdropTemplate)
+    Blizzard Lua mixin (templates such as BackdropTemplate), or be an engine
+    method the documentation leaves out (API.UNDOCUMENTED)
   - documented functions check their arguments like the client: required
     plain arguments, and the secret argument policy (addon code is tainted,
     so only "AllowedWhenTainted" accepts secrets)
@@ -58,6 +59,7 @@ API.TYPES = {
 	Cooldown = Chain(FRAME, "FrameAPICooldown"),
 	PlayerModel = Chain(FRAME, "SimpleModelAPI", "FrameAPICharacterModelBase"),
 	GameTooltip = Chain(FRAME, "FrameAPITooltip"),
+	Minimap = Chain(FRAME, "MinimapFrameAPI"),
 	AnimationGroup = { FSO, OBJECT, "SimpleAnimGroupAPI" },
 	Animation = ANIMATION,
 	Alpha = Chain(ANIMATION, "SimpleAnimAlphaAPI"),
@@ -99,6 +101,7 @@ API.PARENTS = {
 	Model = "Frame",
 	PlayerModel = "Model",
 	GameTooltip = "Frame",
+	Minimap = "Frame",
 	AnimationGroup = "Object",
 	Animation = "Object",
 	Alpha = "Animation",
@@ -108,6 +111,14 @@ API.PARENTS = {
 	Scale = "Animation",
 	LineScale = "Scale",
 	Rotation = "Animation",
+}
+
+-- Engine methods the client has but its API documentation leaves out, by
+-- documented API (warcraft.wiki.gg/wiki/Widget_API#GameTooltip). No
+-- argument checks.
+API.UNDOCUMENTED = {
+	FrameAPITooltip = { AddDoubleLine = {}, AddLine = {}, ClearLines = {}, GetAnchorType = {}, GetOwner = {},
+		IsOwned = {}, NumLines = {}, SetOwner = {} },
 }
 
 local resolved = {}
@@ -139,7 +150,8 @@ function API.Method(objectType, name)
 		def = false
 		local objects = API.Snapshot().scriptObjects
 		for i = #chain, 1, -1 do
-			def = objects[chain[i]] and objects[chain[i]][name] or false
+			local api = chain[i]
+			def = objects[api] and objects[api][name] or API.UNDOCUMENTED[api] and API.UNDOCUMENTED[api][name] or false
 			if def then break end
 		end
 		byName[name] = def
