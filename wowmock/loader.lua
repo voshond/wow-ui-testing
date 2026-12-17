@@ -94,6 +94,13 @@ function Loader.LoadToc(tocPath, addonName, ns)
 	ns = ns or {}
 	if ok then AddonFiles.Register(addonName, tocPath:match("^(.*)/[^/]+$") or ".") end
 	for _, file in ipairs(Loader.TocFiles(tocPath)) do LoadFile(file, addonName, ns) end
+	-- Like the client, the addon folder's Bindings.xml loads after its files.
+	local bindings = (tocPath:match("^(.*)/[^/]+$") or ".") .. "/Bindings.xml"
+	local handle = io.open(bindings)
+	if handle then
+		handle:close()
+		Mock.LoadBindings(XmlDocument(bindings), bindings)
+	end
 	Mock.loadedAddons[addonName] = true
 	return ns
 end

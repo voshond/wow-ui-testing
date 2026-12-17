@@ -171,7 +171,8 @@ for name in ([[AddDoubleLine AddLine AddMaskTexture ClearLines CreateMaskTexture
 	SetHideCountdownNumbers SetHorizTile SetIgnoreParentScale SetMaxLines SetMultiLine SetNonSpaceWrap
 	SetPaused SetRotatesTexture SetShadowColor SetShadowOffset SetSnapToPixelGrid SetSpacing SetSwipeColor
 	SetOwner SetSwipeTexture SetTexelSnappingBias SetTextInsets SetThickness SetThumbTexture SetTimeFromEnd
-	SetTimeSpan SetVertTile SetWordWrap]]):gmatch("%a+") do
+	SetTimeSpan SetVertTile SetWordWrap RegisterForClicks RegisterForDrag SetChecked SetHitRectInsets SetMovable
+	StartMoving StopMovingOrSizing SetMotionScriptsWhileDisabled SetMouseClickEnabled SetMouseMotionEnabled Click]]):gmatch("%a+") do
 	STILL_RECORDED[name] = true
 end
 
@@ -250,35 +251,6 @@ function Methods:IsObjectType(t)
 	return false
 end
 function Methods:GetName() return self.__state.name end
-function Methods:SetMouseClickEnabled(enabled)
-	self.__state.mouseClickEnabled = enabled
-	self.__calls[#self.__calls + 1] = { "SetMouseClickEnabled", enabled }
-end
-function Methods:SetMouseMotionEnabled(enabled)
-	self.__state.mouseMotionEnabled = enabled
-	self.__calls[#self.__calls + 1] = { "SetMouseMotionEnabled", enabled }
-end
--- Like the client, EnableMouse turns clicks and motion on or off together,
--- and the frame takes the mouse while either is on.
-function Methods:EnableMouse(enabled)
-	self.__state.mouseClickEnabled, self.__state.mouseMotionEnabled = enabled == true, enabled == true
-end
-function Methods:EnableMouseMotion(enabled) self.__state.mouseMotionEnabled = enabled == true end
-function Methods:IsMouseClickEnabled() return self.__state.mouseClickEnabled == true end
-function Methods:IsMouseMotionEnabled() return self.__state.mouseMotionEnabled == true end
-function Methods:IsMouseEnabled() return self.__state.mouseClickEnabled == true or self.__state.mouseMotionEnabled == true end
-function Methods:EnableMouseWheel(enabled) self.__state.mouseWheelEnabled = enabled == true end
-function Methods:IsMouseWheelEnabled() return self.__state.mouseWheelEnabled == true end
--- Test helper: puts the mouse over a frame (or takes it away), running
--- OnEnter or OnLeave when that changes. Its HIGHLIGHT layer draws while it is
--- hovered, as in the client.
-function Mock.SetHovered(frame, hovered)
-	hovered = hovered ~= false
-	if (frame.__state.hovered == true) == hovered then return end
-	frame.__state.hovered = hovered
-	frame:RunScript(hovered and "OnEnter" or "OnLeave", true)
-end
-function Methods:IsMouseOver() return self.__state.hovered == true end
 -- Textures snap their edges to device pixels unless SetSnapToPixelGrid(false).
 function Methods:SetSnapToPixelGrid(snap) self.__state.snapToPixelGrid = snap == true end
 function Methods:IsSnappingToPixelGrid() return self.__state.snapToPixelGrid ~= false end
@@ -525,7 +497,6 @@ end
 function Methods:SetFixedFrameLevel(fixed) self.__state.fixedLevel = fixed == true end
 function Methods:SetFrameStrata(strata) self.__state.strata = strata end
 function Methods:SetFixedFrameStrata(fixed) self.__state.fixedStrata = fixed == true end
-function Methods:RegisterForDrag(...) Record(self, "RegisterForDrag", ...) end
 -- Button texture slots: an asset path fills the slot's own child texture,
 -- a texture object takes the slot over. Get returns the slot's texture.
 for _, slot in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
@@ -584,7 +555,9 @@ function Methods:UnlockHighlight() self.__state.highlightLocked = false end
 -- region's own scale. The client measures from the bottom left of the screen
 -- (UIParent's size, 1920x1080 while it has none); nil while unanchored.
 Mock.SCREEN = { width = 1920, height = 1080 }
-local function ScreenRect(region)
+-- One layout of the current anchors, with the screen height. Resolve many
+-- rects on one layout: it keeps what it resolved.
+local function ScreenLayout()
 	local Layout = require("wowproof.layout")
 	local adapter = require("wowproof.adapters.mock_state")({
 		isSecret = Mock.IsSecret,
@@ -594,12 +567,25 @@ local function ScreenRect(region)
 	})
 	local width, height = UIParent.__state.width, UIParent.__state.height
 	if width == 0 or height == 0 then width, height = Mock.SCREEN.width, Mock.SCREEN.height end
-	local layout = Layout.New(adapter, { width = width, height = height })
+	return Layout.New(adapter, { width = width, height = height }), height
+end
+Mock.ScreenLayout = ScreenLayout
+
+-- A region's rect on `layout` in screen units from the bottom left, and its
+-- scale; nil while unanchored.
+local function LayoutRect(layout, height, region)
 	-- Like the client, geometry ignores what animations draw.
 	local rect = layout:StaticRect(region)
 	if not rect then return nil end
-	local scale = layout:Scale(region)
-	return rect.left / scale, (height - rect.top - rect.height) / scale, rect.width / scale, rect.height / scale
+	return rect.left, height - rect.top - rect.height, rect.width, rect.height, layout:Scale(region)
+end
+Mock.LayoutRect = LayoutRect
+
+local function ScreenRect(region)
+	local layout, screenHeight = ScreenLayout()
+	local left, bottom, width, height, scale = LayoutRect(layout, screenHeight, region)
+	if not left then return nil end
+	return left / scale, bottom / scale, width / scale, height / scale
 end
 
 function Methods:GetRect() return ScreenRect(self) end
@@ -655,7 +641,6 @@ function Methods:SetAttribute(name, value)
 	if previous ~= value then self:RunScript("OnAttributeChanged", name, value) end
 end
 function Methods:GetAttribute(name) return self.__state.attributes and self.__state.attributes[name] end
-function Methods:RegisterForClicks(...) Record(self, "RegisterForClicks", ...) end
 function Methods:GetChildren()
 	local children = {}
 	for _, obj in ipairs(registry) do if obj.__state.parent == self then children[#children + 1] = obj end end
@@ -1266,6 +1251,7 @@ function Methods:UnregisterAllEvents() self.__state.events = {} end
 function Methods:IsEventRegistered(event) return self.__state.events[event] == true end
 -- GameTooltip's owner and lines (wowmock/tooltip.lua).
 require("wowmock.tooltip")(Mock)
+local Input = require("wowmock.input")(Mock)
 
 function Mock.FireEvent(event, ...)
 	-- IsLoggedIn turns true as PLAYER_LOGIN fires.
@@ -2445,8 +2431,7 @@ function Mock.Install()
 		IsPlaying = function() return false end,
 	}
 	_G.PlaySound = C_Sound.PlaySound
-	Mock.cursor = { x = 0, y = 0 }
-	_G.GetCursorPosition = function() return Mock.cursor.x, Mock.cursor.y end
+	Input.Install()
 	_G.geterrorhandler = function() return error end
 	_G.INTERRUPTED = "Interrupted"
 	_G.UnitFrame_OnEnter = function() end
