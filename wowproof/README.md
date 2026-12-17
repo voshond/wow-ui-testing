@@ -34,6 +34,14 @@ proof:Snapshot(MyFrame, "player-frame", { pad = 8, scale = 2, debug = false })
 proof:Sheet()
 ```
 
+`backend = "quads"` (or `WOWPROOF_BACKEND=quads`) paints a flat quad list
+with wowproof's own rasteriser instead of SVG and `rsvg-convert`. It needs
+LuaJIT and FreeType, takes the glyphs from the `.ttf` files in `fonts.dirs`
+(the file the font path names, else the one whose name has the family and
+weight `fonts.family` returns), and writes `<name>.quads.txt` next to the PNG
+instead of an SVG. It becomes the default once text, masks and blend modes are
+built on it; see `docs/research/raster-backend.md`.
+
 `settle = function(layout, region)` (optional) runs after layout and before
 painting. It lets the host update state that depends on resolved sizes, such as
 backdrop texture coordinates that the real engine recomputes on
