@@ -20,8 +20,10 @@ steps run at the end of Install / InstallUI, before the API is enforced.
 local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
+local ClientData = require("wowmock.clientdata")
 Mock.API = API
 Mock.State = State
+Mock.ClientData = ClientData
 
 local SecretMT = { __tostring = function() return "<secret>" end }
 
@@ -1321,23 +1323,6 @@ local function NewColor(r, g, b, a)
 	return setmetatable({ r = r, g = g, b = b, a = a or 1 }, ColorMT)
 end
 
--- C_UIColor.GetColors: { baseTag, red, green, blue } in bytes, the values
--- behind the client's long-standing *_FONT_COLOR_CODE strings.
-Mock.UI_COLORS = {
-	{ "NORMAL_FONT_COLOR", 255, 210, 0 },
-	{ "HIGHLIGHT_FONT_COLOR", 255, 255, 255 },
-	{ "RED_FONT_COLOR", 255, 32, 32 },
-	{ "GREEN_FONT_COLOR", 32, 255, 32 },
-	{ "GRAY_FONT_COLOR", 128, 128, 128 },
-	{ "DISABLED_FONT_COLOR", 128, 128, 128 },
-	{ "YELLOW_FONT_COLOR", 255, 255, 0 },
-	{ "LIGHTYELLOW_FONT_COLOR", 255, 255, 154 },
-	{ "ORANGE_FONT_COLOR", 255, 127, 63 },
-	{ "WHITE_FONT_COLOR", 255, 255, 255 },
-	{ "TOOLTIP_DEFAULT_COLOR", 255, 255, 255 },
-	{ "TOOLTIP_DEFAULT_BACKGROUND_COLOR", 23, 23, 48 },
-}
-
 -- Global aliases of the Lua libraries: Blizzard_SharedXMLBase/Compat.lua's
 -- and the engine's own (API.ENGINE_LUA).
 local LUA_ALIASES = {
@@ -1854,17 +1839,10 @@ function Mock.Install()
 			object:SetShadowColor(0, 0, 0, 1)
 		end
 	end
-	-- Blizzard_SharedXMLBase/Color.lua: every DB colour becomes <baseTag> and
-	-- <baseTag>_CODE.
-	_G.C_UIColor = {
-		GetColors = function()
-			local colors = {}
-			for i, entry in ipairs(Mock.UI_COLORS) do
-				colors[i] = { baseTag = entry[1], color = { r = entry[2] / 255, g = entry[3] / 255, b = entry[4] / 255, a = 1 } }
-			end
-			return colors
-		end,
-	}
+	-- The client's GlobalStrings, and its GlobalColor table: Blizzard_SharedXMLBase/Color.lua
+	-- makes every DB colour <baseTag> and <baseTag>_CODE.
+	for name, text in pairs(ClientData.Strings()) do _G[name] = text end
+	_G.C_UIColor = { GetColors = ClientData.Colors }
 	for _, dbColor in ipairs(C_UIColor.GetColors()) do
 		local color = NewColor(dbColor.color.r, dbColor.color.g, dbColor.color.b, dbColor.color.a)
 		_G[dbColor.baseTag] = color

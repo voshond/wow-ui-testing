@@ -3,9 +3,10 @@
 - This is a library used by several addon repos. Nothing in `wowproof/`,
   `wowtest/`, `wowmock/` or `clientdata/` may name an addon that uses it;
   `wowproof/spec/package_spec.lua` and `spec/package_names_spec.lua` fail if
-  one does. Generated snapshots (`wowmock/snapshots/`) are exempt: they hold
-  Blizzard's own identifiers (`EditModeUnitFrameSystemMixin`), so check with
-  `grep -ri --exclude-dir=snapshots ...`.
+  one does. Generated snapshots (`wowmock/snapshots/`) and GlobalStrings
+  (`clientdata/globals/`) are exempt: they hold Blizzard's own identifiers
+  (`EditModeUnitFrameSystemMixin`, `BINDING_NAME_SWAPUNITFRAMES`), so check with
+  `grep -ri --exclude-dir=snapshots --exclude-dir=globals ...`.
 - Code is Lua 5.1 compatible. Only `wowproof/blp.lua`, the quad backend
   (`wowproof/quads.lua`, `rasterize.lua`, `glyphs.lua`) and the text measurer
   (`wowproof/text.lua`), and anything that requires them, may use LuaJIT's ffi.
