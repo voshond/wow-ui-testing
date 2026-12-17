@@ -304,8 +304,10 @@ Regenerate a snapshot from a wow-ui-source checkout with
    `_Classic`, `-Classic`). XML files load like the client's: scripts and
    includes in document order, virtual frames as templates `CreateFrame` can
    inherit, other frames built with their layers, anchors and scripts. Virtual
-   `<Texture>`, `<FontString>` and `<Line>` elements are templates regions
-   inherit, in XML and through `CreateTexture` and `CreateFontString`.
+   `<Texture>`, `<FontString>`, `<Line>` and `<MaskTexture>` elements are
+   templates regions inherit, in XML and through `CreateTexture`,
+   `CreateFontString` and `CreateMaskTexture`. A `<MaskTexture>` masks the
+   textures its `<MaskedTextures>` name by `childKey`, once its frame is built.
    Frames with `intrinsic="true"` are frame types `CreateFrame` and XML tags
    can name. A host can add its own Lua templates to `Mock.templates`
    (`name -> function(frame)`) and `Mock.regionTemplates`
