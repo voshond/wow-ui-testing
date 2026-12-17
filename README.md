@@ -144,6 +144,19 @@ Mock.Advance(2.5)
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
   locked its highlight (`LockHighlight`), as in the client.
+- Input drivers (`wowmock/input.lua`) act like a player. `Mock.MoveCursor(x, y)`
+  moves the cursor (screen units from the bottom left, off screen until moved)
+  and runs `OnLeave` and `OnEnter` when the frame under it changes.
+  `Mock.Click(frame[, button, x, y])`, `Mock.Drag(frame, dx, dy[, button])`
+  and `Mock.Wheel(frame, delta)` aim at the frame's centre (or a point in it)
+  and act on the frame on top there, which they return: shown, taking that
+  input, inside its hit rect insets, by strata, then level. `GetMouseFoci`
+  and `IsMouseButtonDown` answer from the same state. Clicks respect
+  `IsEnabled` and `RegisterForClicks` and flip a check button before
+  `OnClick`; drags move frames that `StartMoving`. `Mock.Slash("/cmd args")`
+  runs a `SlashCmdList` handler, and `Mock.Press(key)` runs the key's binding
+  (`SetBinding`, an addon's `Bindings.xml`, `CLICK <button>:<mouse button>`);
+  Escape closes the shown `UISpecialFrames`.
 - `GetEffectiveScale` multiplies the scales up the parent chain and stops at
   a region with `SetIgnoreParentScale(true)`. `SetAtlas(name, true)` takes
   the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives. It

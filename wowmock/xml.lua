@@ -423,6 +423,16 @@ local function BuildFrame(frame, element, path)
 	local attributes = element.attributes
 	if attributes.frameStrata then frame:SetFrameStrata(attributes.frameStrata) end
 	if attributes.frameLevel then frame:SetFrameLevel(tonumber(attributes.frameLevel)) end
+	if attributes.enableMouse then Methods.EnableMouse(frame, True(attributes.enableMouse)) end
+	if attributes.enableMouseClicks then Methods.SetMouseClickEnabled(frame, True(attributes.enableMouseClicks)) end
+	if attributes.enableMouseMotion then Methods.SetMouseMotionEnabled(frame, True(attributes.enableMouseMotion)) end
+	if attributes.movable then Methods.SetMovable(frame, True(attributes.movable)) end
+	local insets = Child(element, "HitRectInsets")
+	if insets then
+		local inset = Child(insets, "AbsInset") or insets
+		local value = function(side) return tonumber(inset.attributes[side]) or 0 end
+		Methods.SetHitRectInsets(frame, value("left"), value("right"), value("top"), value("bottom"))
+	end
 	ApplyLayout(frame, element)
 	local outer = pending
 	pending = {}
