@@ -2,11 +2,13 @@
 -- client's own batcher: 4 positions, 4 texture coordinates, 4 corner colours,
 -- a blend mode, a clip rect and an image (a PNG path or a glyph bitmap).
 -- Corners are in the client's SetTexCoord order: upper left, lower left,
--- upper right, lower right. Positions are UI units; wowproof.rasterize paints it.
+-- upper right, lower right; a triangle has 3 corners and colours. Positions
+-- are UI units; wowproof.rasterize paints it.
 local Paint = require("wowproof.paint")
 local Text = require("wowproof.text")
 
 local Multiply, Clamp, Intersect, Edges = Paint.Multiply, Paint.Clamp, Paint.Intersect, Paint.Edges
+local GradientCorners = Paint.GradientCorners
 
 local Quads = {}
 
@@ -79,10 +81,41 @@ function Context:FillRect(rect, color, alpha, blend)
 end
 
 function Context:FillGradient(rect, from, to, vertical, alpha, blend)
-	from, to = Scaled(from, alpha), Scaled(to, alpha)
-	-- Like SetGradient: horizontal runs left to right, vertical bottom to top.
-	local colors = vertical and { to, from, to, from } or { from, from, to, to }
-	self:Add({ pos = Corners(rect), uv = FULL_UV, colors = colors, blend = blend })
+	self:Add({ pos = Corners(rect), uv = FULL_UV, colors = GradientCorners(Scaled(from, alpha), Scaled(to, alpha), vertical), blend = blend })
+end
+
+function Context:FillQuad(corners, colors, alpha, blend)
+	local scaled = {}
+	for index = 1, 4 do scaled[index] = Scaled(colors[index] or colors[1], alpha) end
+	self:Add({ pos = corners, uv = FULL_UV, colors = scaled, blend = blend })
+end
+
+-- A filled circle sector as a fan of triangles (cooldown swipes): centre
+-- { x, y } and radius in UI units, angles in radians clockwise from 12
+-- o'clock. Texture coordinates span the circle's bounding square. Edges
+-- between the triangles are hard, so the fan shows no seams.
+function Context:FillWedge(center, radius, from, to, color, alpha, blend)
+	if radius <= 0 or from == to then return end
+	local corner = Scaled(color, alpha)
+	local steps = math.max(1, math.ceil(math.abs(to - from) / (math.pi / 32)))
+	-- A whole circle's first and last triangles share an edge too.
+	local whole = math.abs(to - from) >= 2 * math.pi - 1e-9
+	local function Point(angle)
+		local sin, cos = math.sin(angle), math.cos(angle)
+		return center.x + radius * sin, center.y - radius * cos, 0.5 + sin / 2, 0.5 - cos / 2
+	end
+	for step = 1, steps do
+		local x1, y1, u1, v1 = Point(from + (to - from) * (step - 1) / steps)
+		local x2, y2, u2, v2 = Point(from + (to - from) * step / steps)
+		self:Add({
+			pos = { center.x, center.y, x1, y1, x2, y2 },
+			uv = { 0.5, 0.5, u1, v1, u2, v2 },
+			colors = { corner, corner, corner },
+			blend = blend,
+			-- Edges: centre to the step's start, the arc, its end to the centre.
+			edges = { (step > 1 or whole) and "open" or "soft", "soft", (step < steps or whole) and "closed" or "soft" },
+		})
+	end
 end
 
 function Context:BeginGroup(group)
@@ -149,11 +182,15 @@ function Context:DrawImagePiece(image, target, source)
 	})
 end
 
-function Context:DrawImageAffine(image, rect, coords)
+-- Texture coordinates past 0-1 repeat the image, or stretch its edge with clamp.
+function Context:DrawImageAffine(image, rect, coords, clamp)
 	if rect.width <= 0 or rect.height <= 0 then return end
-	local uv = CornerUV(coords)
+	self:DrawImageQuad(image, Corners(rect), coords, clamp)
+end
+
+function Context:DrawImageQuad(image, corners, coords, clamp)
 	local color = self:GroupColor()
-	self:Add({ pos = Corners(rect), uv = uv, colors = { color, color, color, color }, image = image.id, wrap = true })
+	self:Add({ pos = corners, uv = CornerUV(coords), colors = { color, color, color, color }, image = image.id, wrap = not clamp })
 end
 
 function Context:DrawPlaceholder(rect, alpha)
