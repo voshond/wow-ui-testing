@@ -12,6 +12,9 @@ return function(options)
 	-- min, max and value of a bar a timer drives (SetTimerDuration), or nil.
 	local timerValues = options.timerValues or (type(loadedMock) == "table" and loadedMock.TimerValues)
 		or function() return nil end
+	-- What playing animations change in a region's drawing (Mock.AnimationState), or nil.
+	local animationState = options.animationState or (type(loadedMock) == "table" and loadedMock.AnimationState)
+		or function() return nil end
 
 	local function Plain(value)
 		if isSecret(value) then return reveal(value) end
@@ -156,10 +159,25 @@ return function(options)
 		return Plain(State(region).shown) ~= false
 	end
 
+	-- An Alpha animation sets the alpha it draws at, whatever the region's own.
 	function adapter.Alpha(region)
+		local animation = animationState(region)
+		if animation and animation.alpha then return animation.alpha end
 		local alpha = Plain(State(region).alpha)
 		if alpha == nil then return 1 end
 		return alpha
+	end
+
+	-- Translation and scale animations as a draw transform for the layout
+	-- (Layout:Rect), or nil. Rotation is only reported: nothing draws it yet.
+	function adapter.Transform(region)
+		local animation = animationState(region)
+		if not animation then return nil end
+		return {
+			x = animation.x, y = animation.y,
+			scaleX = animation.scaleX, scaleY = animation.scaleY, origin = animation.origin,
+			rotation = animation.rotation, rotationOrigin = animation.rotationOrigin,
+		}
 	end
 
 	function adapter.IgnoresParentAlpha(region)
@@ -180,8 +198,36 @@ return function(options)
 		return State(region).layer, State(region).sublevel
 	end
 
+	-- The flipbook cell inside the region's own texture coordinates (left,
+	-- right, top, bottom, or the 8 corner values of an unrotated rectangle):
+	-- cells run left to right, then top to bottom.
+	local function FlipBookCoords(coords, flipbook)
+		local left, right, top, bottom = 0, 1, 0, 1
+		if coords and #coords >= 8 then
+			left, top, right, bottom = coords[1], coords[2], coords[5], coords[4]
+		elseif coords then
+			left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
+		end
+		local column = flipbook.index % flipbook.columns
+		local row = math.floor(flipbook.index / flipbook.columns)
+		local width, height = (right - left) / flipbook.columns, (bottom - top) / flipbook.rows
+		return { left + column * width, left + (column + 1) * width, top + row * height, top + (row + 1) * height }
+	end
+
+	-- SetDesaturated and SetDesaturation set the same strength: the last call wins.
+	local function Desaturation(region)
+		local calls = rawget(region, "__calls") or {}
+		for index = #calls, 1, -1 do
+			local name, value = calls[index][1], Plain(calls[index][2])
+			if name == "SetDesaturated" then return value and 1 or 0 end
+			if name == "SetDesaturation" then return value end
+		end
+		return 0
+	end
+
 	function adapter.Texture(region)
 		local state = State(region)
+		local desaturation = Desaturation(region)
 		local gradient
 		if state.gradient then
 			gradient = { orientation = state.gradient[1], from = Color(state.gradient[2]), to = Color(state.gradient[3]) }
@@ -192,6 +238,9 @@ return function(options)
 		if file ~= nil and type(file) ~= "string" then file = tostring(file) end
 		local atlas
 		if file and file:sub(1, 6) == "atlas:" then atlas, file = state.atlas or file:sub(7), nil end
+		local texCoords = TexCoords(state.texCoords)
+		local animation = animationState(region)
+		if animation and animation.flipbook then texCoords = FlipBookCoords(texCoords, animation.flipbook) end
 		return {
 			color = Color(state.colorTexture),
 			vertexColor = Color(barState.color) or Color(state.vertexColor),
@@ -199,8 +248,10 @@ return function(options)
 			atlas = atlas,
 			gradient = gradient,
 			blend = state.blendMode,
+			desaturated = desaturation > 0,
+			desaturation = desaturation,
 			slice = state.sliceMargins,
-			texCoords = TexCoords(state.texCoords),
+			texCoords = texCoords,
 			rotation = Plain(state.rotation),
 			rotationPoint = Point(state.rotationPoint),
 			wrapH = state.wrapH,

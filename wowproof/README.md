@@ -100,7 +100,7 @@ the adapter's job.
 | `Size(r)`, `Scale(r)` | width, height; own scale |
 | `Shown(r)`, `Alpha(r)`, `IgnoresParentAlpha(r)` | own shown state; own alpha; boolean |
 | `Strata(r)`, `Level(r)`, `Layer(r)` | strata or nil (inherited); frame level; draw layer and sublevel |
-| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, slice, texCoords, rotation, rotationPoint, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` has 4 values or the 8 corner values of `SetTexCoord`, and set after `SetAtlas` they are file coordinates, as in the client; `rotation` is `SetRotation`'s radians and `rotationPoint` its `{ x, y }`, nil for the centre; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures and lines answer it too |
+| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, rotation, rotationPoint, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` has 4 values or the 8 corner values of `SetTexCoord`, and set after `SetAtlas` they are file coordinates, as in the client; `rotation` is `SetRotation`'s radians and `rotationPoint` its `{ x, y }`, nil for the centre; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures and lines answer it too |
 | `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, fillStyle, rotatesTexture, color }`: `value` is the one to draw now (a `SetTimerDuration` bar's for the host clock's time); `fillStyle` is `STANDARD` (nil), `STANDARD_NO_RANGE_FILL`, `REVERSE` or `CENTER`; `rotatesTexture` runs a vertical bar's texture bottom to top |
 | `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV, wordWrap, nonSpaceWrap, maxLines, spacing, shadow = { x, y, color } }` (`shadow` nil for none) |
 | `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect and texture crop from the bar value, over any texture coordinates of its own |
@@ -142,6 +142,11 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
     an anti-aliased ellipse for the client's round mask files (`Scene.CIRCLE_MASK_FILES`)
     and to its plain rect otherwise. Outside its rect a `CLAMPTOBLACK…` mask hides the
     texture, a `REPEAT` mask repeats and any other mask stretches its edge
+  - blend modes and shading, on the quad backend only: `BLEND` draws over, `ADD` adds,
+    `MOD` multiplies, `ALPHAKEY` draws opaque where alpha is above 0.8 and nothing
+    elsewhere, and `DISABLE` draws opaque. A desaturated texture greys by luma
+    (0.299, 0.587, 0.114) at its `desaturation`. A gradient multiplies the texture by
+    its corner colours; the SVG backend fills the gradient in place of a file texture
 - **Lines:** a quad from the start point to the end point, `SetThickness` across, with
   U running from start to end. It draws like a texture (colour, gradient, image, vertex
   colour, masks). A line without both ends or with no thickness draws nothing. Ends are

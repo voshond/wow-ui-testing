@@ -1,12 +1,17 @@
 -- Software rasteriser for wowproof.quads scenes (LuaJIT ffi). It blends in
--- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies. A
--- quad's masks multiply its alpha per pixel. Axis-aligned quads cover pixels
+-- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies,
+-- ALPHAKEY draws opaque where alpha passes its threshold and DISABLE draws
+-- opaque everywhere. A quad's masks multiply its alpha per pixel, and its
+-- desaturation greys its colour by luma before it blends. Axis-aligned quads cover pixels
 -- exactly; other convex quads and triangles cover them by their edges'
 -- distance to the pixel centre.
 local ffi = require("ffi")
 local Raster = require("wowproof.raster")
 
 local floor, max, min = math.floor, math.max, math.min
+
+-- About 0.8 by WoWProgramming's SetBlendMode page; not measured in a client.
+local ALPHAKEY_THRESHOLD = 0.8
 
 local Rasterize = {}
 
@@ -151,16 +156,22 @@ local function Lerp3(values, w1, w2, w3, index)
 	return values[1][index] * w1 + values[2][index] * w2 + values[3][index] * w3
 end
 
--- Shading: a quad's colour at a pixel (alpha already times coverage and
--- masks) through its desaturation and blend mode onto the canvas.
-local function Shade(pixels, offset, quad, r, g, b, a)
+-- Shading: a quad's colour at a pixel (alpha already times its masks)
+-- through its desaturation, blend mode and the pixel's coverage onto the canvas.
+local function Shade(pixels, offset, quad, r, g, b, a, coverage)
 	local desaturation = quad.desaturation or 0
 	if desaturation > 0 then
 		local gray = r * 0.299 + g * 0.587 + b * 0.114
 		r, g, b = r + (gray - r) * desaturation, g + (gray - g) * desaturation, b + (gray - b) * desaturation
 	end
-	if a <= 0 then return end
 	local blend = quad.blend or "BLEND"
+	if blend == "ALPHAKEY" then
+		a = a > ALPHAKEY_THRESHOLD and 1 or 0
+	elseif blend == "DISABLE" then
+		a = 1
+	end
+	a = a * coverage
+	if a <= 0 then return end
 	if blend == "ADD" then
 		pixels[offset] = min(1, pixels[offset] + r * a)
 		pixels[offset + 1] = min(1, pixels[offset + 1] + g * a)
@@ -185,14 +196,13 @@ end
 
 -- Coverage, masks and shading of one pixel.
 local function Plot(job, px, py, coverage, r, g, b, a)
-	a = a * coverage
 	if job.masks then
 		for _, mask in ipairs(job.masks) do
 			if a <= 0 then break end
 			a = a * MaskAlpha(mask, px, py)
 		end
 	end
-	if a > 0 then Shade(job.pixels, (py * job.width + px) * 3, job.quad, r, g, b, a) end
+	Shade(job.pixels, (py * job.width + px) * 3, job.quad, r, g, b, a, coverage)
 end
 
 -- Axis-aligned quads (and glyphs): exact pixel overlap, s and t linear.

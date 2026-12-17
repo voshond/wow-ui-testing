@@ -462,7 +462,8 @@ function Context:FillGradient(rect, from, to, vertical, alpha, blend)
 	self:Emit(string.format('<rect %s fill="url(#%s)"%s/>', RectAttributes(rect), id, BlendStyle(blend)))
 end
 
--- group = { alpha, tint, blend, desaturation } for the image pieces drawn until EndGroup.
+-- group = { alpha, tint, blend, desaturation, gradient = { from, to, vertical,
+-- rect } } for the image pieces drawn until EndGroup. SVG ignores the gradient.
 function Context:BeginGroup(group)
 	local filter = ""
 	local tint = group.tint
@@ -500,6 +501,16 @@ function Context:PopClip()
 	self:Emit("</g>")
 end
 
+-- Greys a colour by its luma, like the client's desaturation. It is linear in
+-- the colour, so fills grey their corner colours.
+local function Grey(color, amount)
+	if amount <= 0 then return color end
+	local r, g, b = color[1] or 1, color[2] or 1, color[3] or 1
+	local luma = r * 0.299 + g * 0.587 + b * 0.114
+	return { r + (luma - r) * amount, g + (luma - g) * amount, b + (luma - b) * amount, color[4] }
+end
+Paint.Grey = Grey
+
 -- A solid colour over the rect, or over the quad corners when given.
 function Context:FillShape(rect, corners, color, alpha, blend)
 	if corners then
@@ -510,11 +521,20 @@ function Context:FillShape(rect, corners, color, alpha, blend)
 end
 
 -- Paints a texture over its rect, or over quad corners (a line's) when given.
+-- A backend that sets tintsGradients multiplies a file texture by its
+-- gradient, like the client; the others fill the gradient in its place.
 function Context:PaintTexture(texture, rect, alpha, corners)
 	local blend = texture.blend
-	if texture.gradient then
-		local from, to = texture.gradient.from, texture.gradient.to
-		local vertical = texture.gradient.orientation == "VERTICAL"
+	local desaturation = Clamp(texture.desaturation or 0)
+	local gradient = texture.gradient
+	local vertical = gradient ~= nil and gradient.orientation == "VERTICAL"
+	local solid = texture.color or (Scene.IsSolidFile(texture.file) and { 1, 1, 1, 1 })
+	local image, coords
+	if not solid and (not gradient or self.tintsGradients) then image, coords = self:TextureImage(texture) end
+	if gradient and not image then
+		local base = solid or { 1, 1, 1, 1 }
+		local from = Grey(Multiply(base, gradient.from), desaturation)
+		local to = Grey(Multiply(base, gradient.to), desaturation)
 		if corners then
 			self:FillQuad(corners, GradientCorners(from, to, vertical), alpha, blend)
 		else
@@ -522,17 +542,19 @@ function Context:PaintTexture(texture, rect, alpha, corners)
 		end
 		return
 	end
-	local solid = texture.color or (Scene.IsSolidFile(texture.file) and { 1, 1, 1, 1 })
 	if solid then
-		self:FillShape(rect, corners, Multiply(solid, texture.vertexColor), alpha, blend)
+		self:FillShape(rect, corners, Grey(Multiply(solid, texture.vertexColor), desaturation), alpha, blend)
 		return
 	end
-	local image, coords = self:TextureImage(texture)
 	if image and texture.fillCoords then coords = MapCoords(coords, texture.fillCoords) end
 	if image then
 		local rotated = texture.rotation and texture.rotation ~= 0
 		if rotated then coords = RotateCoords(coords, texture.rotation, texture.rotationPoint) end
-		self:BeginGroup({ alpha = alpha, tint = texture.vertexColor, blend = blend })
+		self:BeginGroup({
+			alpha = alpha, tint = texture.vertexColor, blend = blend,
+			desaturation = desaturation > 0 and desaturation or nil,
+			gradient = gradient and { from = gradient.from, to = gradient.to, vertical = vertical, rect = rect },
+		})
 		if corners then
 			if image.width then self:DrawImageQuad(image, corners, coords, not Repeats(texture)) end
 		elseif texture.slice and image.width then
@@ -548,7 +570,7 @@ function Context:PaintTexture(texture, rect, alpha, corners)
 		return
 	end
 	if texture.vertexColor and texture.file then
-		self:FillShape(rect, corners, texture.vertexColor, alpha, blend)
+		self:FillShape(rect, corners, Grey(texture.vertexColor, desaturation), alpha, blend)
 		return
 	end
 	if texture.file or texture.atlas then

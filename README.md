@@ -93,8 +93,15 @@ Mock.Advance(2.5)
   `Mock.API.UseSnapshot(path)` switches builds.
 - `Mock.RunTimers()` runs every pending `C_Timer.After` callback at once.
   `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
-  seconds and runs the timers that came due and the `OnUpdate` scripts of
-  visible frames on each step.
+  seconds and runs the timers that came due, the `OnUpdate` scripts of
+  visible frames and the animation groups of visible regions on each step.
+- Animation groups play on that clock (`wowmock/animation.lua`): orders,
+  start and end delays, smoothing, `REPEAT` and `BOUNCE`, reverse play,
+  `Pause`, `Finish` and `SetToFinalAlpha`, with `OnPlay`, `OnUpdate`,
+  `OnLoop`, `OnPause`, `OnStop` and `OnFinished` on time. Alpha, Translation,
+  Scale and FlipBook change what the proof draws; Rotation only sets state
+  (`Mock.AnimationState(region)`). Like the client, `GetRect` and anchors
+  ignore animations, and children move and scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
 - Font strings measure their text with `wowproof.text`, the measurer the
@@ -287,8 +294,10 @@ luajit "$lib/wowproof/cli.lua"
 - `--debug` draws a red border around each drawn region and a green dot on
   each of its anchor points.
 - `--at SECONDS` advances the mock clock after `build` and before the render.
-  Timers that come due and `OnUpdate` scripts run. Use it for cooldowns,
-  casts, fades and anything else that changes over time.
+  Timers that come due, `OnUpdate` scripts and animations run. Use it for
+  cooldowns, casts, fades, pulses, flipbooks and anything else that changes
+  over time. A scenario can also call `Mock.Advance` in `build`, so two
+  scenarios can show one frame at two times.
 - `--out DIR` writes to `DIR` instead of the proof's folder (default
   `.proof/`).
 
