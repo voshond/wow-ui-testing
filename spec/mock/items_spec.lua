@@ -18,7 +18,8 @@ describe("wowmock bags, items, trade and friends", function()
 		seen = {}
 		local frame = CreateFrame("Frame")
 		for _, event in ipairs({ "BAG_UPDATE", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CURSOR_CHANGED",
-			"TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "TRADE_PLAYER_ITEM_CHANGED", "FRIENDLIST_UPDATE" }) do
+			"TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "TRADE_PLAYER_ITEM_CHANGED", "FRIENDLIST_UPDATE",
+			"UI_INFO_MESSAGE" }) do
 			frame:RegisterEvent(event)
 		end
 		frame:SetScript("OnEvent", function(_, event, ...)
@@ -177,8 +178,9 @@ describe("wowmock bags, items, trade and friends", function()
 		ClickTradeButton(2)
 		Seen()
 		local traded = State.CompleteTrade()
-		assert.same({ { "TRADE_ACCEPT_UPDATE", 1, 1 }, "TRADE_CLOSED", { "BAG_UPDATE", 0 }, { "BAG_UPDATE", 1 },
-			"BAG_UPDATE_DELAYED" }, Seen())
+		assert.same({ { "TRADE_ACCEPT_UPDATE", 1, 1 }, { "UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, "Trade complete." },
+			"TRADE_CLOSED", { "BAG_UPDATE", 0 }, { "BAG_UPDATE", 1 }, "BAG_UPDATE_DELAYED" }, Seen())
+		assert.equals("ERR_TRADE_COMPLETE", (GetGameMessageInfo(LE_GAME_ERR_TRADE_COMPLETE)))
 		assert.same({ LINEN, WOOL }, { traded[1].itemID, traded[2].itemID })
 		assert.is_nil(C_Container.GetContainerItemInfo(0, 1))
 		assert.is_nil(C_Container.GetContainerItemInfo(1, 1))

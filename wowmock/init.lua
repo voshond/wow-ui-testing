@@ -2175,6 +2175,9 @@ Mock.GLOBAL_STRINGS = {
 	SHORT = "Short", SHOW = "Show", UKNOWNBEING = "Unknown Being", USE = "Use", YES = "Yes",
 }
 
+-- The game messages the mock fires (UI_INFO_MESSAGE), by stand-in index.
+Mock.GAME_MESSAGES = { "ERR_TRADE_COMPLETE" }
+
 -- C_CreatureInfo.GetClassInfo by classID, with the client's class colour as
 -- RRGGBB (C_ClassColor's DB values behind RAID_CLASS_COLORS).
 local CLASSES = {
@@ -2314,6 +2317,23 @@ local function InstallClientGlobals()
 	_G.LOCALIZED_CLASS_NAMES_MALE, _G.LOCALIZED_CLASS_NAMES_FEMALE = {}, {}
 	-- More of it, read by Blizzard_AuraContainer.
 	_G.INVSLOT_MAINHAND, _G.INVSLOT_OFFHAND, _G.INVSLOT_RANGED = 16, 17, 18
+	-- Its container constants. The API docs give NumBagSlots and
+	-- NumReagentBagSlots as engine names without values: Enum.BagIndex has
+	-- four bags after the backpack, then the reagent bag, then the bank tabs.
+	local inventory = Constants.InventoryConstants
+	inventory.NumBagSlots = inventory.NumBagSlots or Enum.BagIndex.Bag_4
+	inventory.NumReagentBagSlots = inventory.NumReagentBagSlots or Enum.BagIndex.ReagentBag - Enum.BagIndex.Bag_4
+	_G.BACKPACK_CONTAINER = Enum.BagIndex.Backpack
+	_G.NUM_BAG_SLOTS, _G.NUM_REAGENTBAG_SLOTS = inventory.NumBagSlots, inventory.NumReagentBagSlots
+	_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = NUM_BAG_SLOTS + NUM_REAGENTBAG_SLOTS
+	-- Blizzard_UnitFrame/Shared/PartyFrame.lua.
+	_G.MAX_PARTY_MEMBERS = 4
+	-- The engine's LE_GAME_ERR_* indexes for UI_ERROR_MESSAGE and
+	-- UI_INFO_MESSAGE, and GetGameMessageInfo's GlobalStrings name for each.
+	-- Stand-in: no client data lists the values, so these number the
+	-- messages the mock fires from 1 (Mock.GAME_MESSAGES).
+	for index, name in ipairs(Mock.GAME_MESSAGES) do _G["LE_GAME_" .. name] = index end
+	_G.GetGameMessageInfo = function(gameErrorIndex) return Mock.GAME_MESSAGES[gameErrorIndex] end
 	_G.QUESTION_MARK_ICON = "INTERFACE\\ICONS\\INV_MISC_QUESTIONMARK.BLP"
 	for _, class in pairs(CLASSES) do
 		LOCALIZED_CLASS_NAMES_MALE[class[2]] = class[1]
