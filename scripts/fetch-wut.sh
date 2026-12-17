@@ -121,6 +121,8 @@ else
 		staging="$staging_root/library"
 		fetch_tree "$library_source" "$sha" "$staging"
 		if [[ -d "$wut_dir/addons" ]]; then mv "$wut_dir/addons" "$staging/addons"; fi
+		# The Blizzard source Mock.Install syncs; it checks out the new pin itself.
+		if [[ -d "$wut_dir/.client-source" ]]; then mv "$wut_dir/.client-source" "$staging/.client-source"; fi
 		rm -rf -- "$wut_dir"
 		mv "$staging" "$wut_dir"
 		say "fetched library $sha into .wut"

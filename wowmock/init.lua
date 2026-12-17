@@ -2033,7 +2033,16 @@ function Mock.Install()
 			frame:SetAttribute("statehidden", not exists and true or nil)
 		end
 	end
-	_G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+	-- The client's string library has trim, split and join; Compat.lua's
+	-- strtrim aliases string.trim. trim takes the characters to strip
+	-- (default whitespace).
+	string.trim = function(s, chars)
+		local class = chars and "[" .. chars:gsub("[%]%^%-%%]", "%%%0") .. "]" or "%s"
+		return (s:gsub("^" .. class .. "+", ""):gsub(class .. "+$", ""))
+	end
+	string.split = StrSplit
+	string.join = function(delimiter, ...) return table.concat({ ... }, delimiter) end
+	_G.strtrim = string.trim
 	_G.strlenutf8 = function(s) return #s end
 	_G.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 	-- The client's table library has it too, and counts any table's keys.
@@ -2045,7 +2054,7 @@ function Mock.Install()
 	end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
 	_G.strsplit = StrSplit
-	_G.strjoin = function(delimiter, ...) return table.concat({ ... }, delimiter) end
+	_G.strjoin = string.join
 	_G.strconcat = function(...) return table.concat({ ... }) end
 	_G.hooksecurefunc = HookSecureFunc
 	_G.securecall = function(fn, ...)
