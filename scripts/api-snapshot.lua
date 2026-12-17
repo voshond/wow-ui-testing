@@ -215,12 +215,38 @@ local function FileLocals(text)
 end
 
 local calls = {}
+
+-- Calls in a line of code: strings and comments mention words followed by "(".
+local function LineCalls(line, locals, relative)
+	local code = line:gsub('"[^"]*"', '""'):gsub("'[^']*'", "''"):gsub("%-%-.*$", "")
+	if not code:match("%S") then return end
+	for call in (" " .. code):gmatch("[^%w_.:]([%w_]+)%s*%(") do
+		-- Lua's own globals are not client API.
+		if not KEYWORDS[call] and not locals[call] and _G[call] == nil then
+			calls[call] = calls[call] or relative
+		end
+	end
+	for call in code:gmatch(":([%w_]+)%s*%(") do
+		calls[":" .. call] = calls[":" .. call] or relative
+	end
+	-- Engine namespaces the docs leave out (C_PetBattles.IsInBattle).
+	for call in (" " .. code):gmatch("[^%w_.:](C_[%w_]+%.[%w_]+)%s*%(") do
+		calls[call] = calls[call] or relative
+	end
+end
+
 for _, path in ipairs(Lines("find '" .. sourceDir .. "/Interface' -name '*.lua' | LC_ALL=C sort")) do
 	if path:sub(1, #docsPrefix) ~= docsPrefix then
 		local relative = path:sub(#sourceDir + 2)
 		local text = Read(path):gsub("%-%-%[(=*)%[.-%]%1%]", "")
 		local locals = FileLocals(text)
 		for line in text:gmatch("[^\n]+") do
+			-- A file that keeps a global in a local of the same name
+			-- (local GetTargetTradeMoney = GetTargetTradeMoney) calls it.
+			local cached, global = line:match("^local%s+([%w_]+)%s*=%s*([%w_]+)%s*;?%s*$")
+			if cached and cached == global and not KEYWORDS[cached] and _G[cached] == nil then
+				calls[cached] = calls[cached] or relative
+			end
 			local name = line:match("^function%s+([%w_]+)%s*%(") or line:match("^([%w_]+)%s*=[^=]")
 			local owner, key = line:match("^%s*function%s+([%w_]+)%.([%w_]+)%s*%(")
 			if not owner then owner, key = line:match("^%s*([%w_]+)%.([%w_]+)%s*=[^=]") end
@@ -239,26 +265,26 @@ for _, path in ipairs(Lines("find '" .. sourceDir .. "/Interface' -name '*.lua' 
 					snapshot.lua.globals[full] = snapshot.lua.globals[full] or relative
 				end
 			end
-			-- Calls in code only: strings and comments mention words followed by "(".
-			local code = line:gsub('"[^"]*"', '""'):gsub("'[^']*'", "''"):gsub("%-%-.*$", "")
-			if code:match("%S") then
-				for call in (" " .. code):gmatch("[^%w_.:]([%w_]+)%s*%(") do
-					-- Lua's own globals are not client API.
-					if not KEYWORDS[call] and not locals[call] and _G[call] == nil then
-						calls[call] = calls[call] or relative
-					end
-				end
-				for call in code:gmatch(":([%w_]+)%s*%(") do
-					calls[":" .. call] = calls[":" .. call] or relative
-				end
-				-- Engine namespaces the docs leave out (C_PetBattles.IsInBattle).
-				for call in (" " .. code):gmatch("[^%w_.:](C_[%w_]+%.[%w_]+)%s*%(") do
-					calls[call] = calls[call] or relative
-				end
-			end
+			LineCalls(line, locals, relative)
 		end
 	end
 end
+
+-- Blizzard's XML calls functions too: script handlers that name one
+-- (<OnClick function="AcceptTrade"/>) and the code of inline handlers.
+for _, path in ipairs(Lines("find '" .. sourceDir .. "/Interface' -name '*.xml' | LC_ALL=C sort")) do
+	local relative = path:sub(#sourceDir + 2)
+	local text = Read(path):gsub("<!%-%-.-%-%->", "")
+	for name in text:gmatch("<On%a+[^>]-%sfunction%s*=%s*\"([%w_]+)\"") do
+		if _G[name] == nil then calls[name] = calls[name] or relative end
+	end
+	for body in text:gmatch("<On%a+[^>/]*>(.-)</On%a+>") do
+		local code = body:gsub("<!%[CDATA%[", ""):gsub("%]%]>", "")
+		local locals = FileLocals(code)
+		for line in code:gmatch("[^\n]+") do LineCalls(line, locals, relative) end
+	end
+end
+
 for name, relative in pairs(calls) do
 	local method = name:match("^:(.+)$")
 	if method then

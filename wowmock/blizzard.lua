@@ -25,6 +25,10 @@ without them. Blizzard_Minimap needs only Blizzard's Settings table first:
 
   Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
   Blizzard.Load("Blizzard_Minimap")
+
+Blizzard's TradeFrame and the files it needs load with one call:
+
+  Blizzard.LoadTradeFrame()
 ]]
 local Mock = require("wowmock")
 local Loader = require("wowmock.loader")
@@ -200,9 +204,15 @@ local function SecureCopy(value)
 	return copy
 end
 
+-- A nil mixin is a file loaded before the one that defines it
+-- (Blizzard_GameTooltip's GameTooltip.lua before TooltipDataHandler.lua).
 local function Mixin(object, ...)
 	for i = 1, select("#", ...) do
-		for key, value in pairs((select(i, ...))) do object[key] = value end
+		local mixin = select(i, ...)
+		if type(mixin) ~= "table" then
+			error("Mixin: mixin " .. i .. " is " .. type(mixin) .. ": load the file that defines it first", 2)
+		end
+		for key, value in pairs(mixin) do object[key] = value end
 	end
 	return object
 end
@@ -224,6 +234,11 @@ local ENGINE = {
 	IsControlKeyDown = function() return false end,
 	IsAltKeyDown = function() return false end,
 	IsMetaKeyDown = function() return false end,
+	-- The mock has no gamepad: ShowUIPanel never hands the cursor to it.
+	CanAutoSetGamePadCursorControl = function() return false end,
+	SetGamePadCursorControl = noop,
+	-- No shop window is open, so ShowUIPanel may show a panel.
+	C_CatalogShop = { IsShop2Enabled = function() return false end },
 	-- The secure environment's helpers. The mock's objects have one table, so
 	-- the forbidden table is the object; secretwrap keeps values as they are.
 	GetForbiddenObjectTable = function(object) return object end,
@@ -277,6 +292,29 @@ function Blizzard.LoadDialogFrames()
 		for _, name in ipairs(Blizzard.DIALOG_ADDONS) do Blizzard.Load(name) end
 		Blizzard.Load("Blizzard_StaticPopup_Game", { files = Blizzard.DIALOG_FILES })
 	end)
+end
+
+--[[
+Blizzard's TradeFrame (Blizzard_UIPanels_Game's Mainline/TradeFrame.lua and
+.xml) and what it needs first: GameTooltip_Hide (Blizzard_GameTooltip's
+GameTooltip.lua after TooltipDataHandler.lua), item buttons, money frames and
+ShowUIPanel (Blizzard_UIParentPanelManager and its "## Dep:" addons). Loads
+once per Mock.Install and returns TradeFrame.
+]]
+Blizzard.TRADE_ADDONS = { "Blizzard_ItemButton", "Blizzard_MoneyFrame", "Blizzard_GameMenuEsc",
+	"Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager" }
+
+function Blizzard.LoadTradeFrame()
+	if rawget(_G, "TradeFrame") then return TradeFrame end
+	LoadPinned(function()
+		Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
+		Blizzard.Load("Blizzard_GameTooltip", { files = { "Mainline/GameTooltip.lua" } })
+		Blizzard.Load("Blizzard_FrameXMLUtil", { files = { "Camelot/NameUtil.lua" } })
+		Blizzard.Load("Blizzard_UnitFrame", { files = { "Mainline/UnitFrame.lua" } })
+		for _, name in ipairs(Blizzard.TRADE_ADDONS) do Blizzard.Load(name) end
+		Blizzard.Load("Blizzard_UIPanels_Game", { files = { "Mainline/TradeFrame.lua", "Mainline/TradeFrame.xml" } })
+	end)
+	return TradeFrame
 end
 
 function Blizzard.LoadDefault()

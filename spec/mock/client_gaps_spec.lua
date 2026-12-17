@@ -384,3 +384,69 @@ describe("wowmock gaps Socialite still stubbed after v0.1.1", function()
 		assert.is_true(C_PetBattles.IsInBattle())
 	end)
 end)
+
+describe("wowmock gaps from FramesUI", function()
+	before_each(function()
+		Mock.ClearExtensions()
+		Mock.Install()
+		Mock.InstallUI()
+	end)
+
+	it("answers the physical screen size PixelUtil reads", function()
+		assert.same({ 1920, 1080 }, { GetPhysicalScreenSize() })
+		assert.near(768 / 1080, PixelUtil.GetPixelToUIUnitFactor(), 1e-9)
+		Mock.SCREEN = { width = 2560, height = 1440 }
+		assert.same({ 2560, 1440 }, { GetPhysicalScreenSize() })
+		Mock.SCREEN = { width = 1920, height = 1080 }
+	end)
+
+	it("shows an addon's files in debugstack under Interface/AddOns/<addon>", function()
+		Helpers.Loader.LoadToc("spec/fixtures/stack/StackAddon/StackAddon.toc", "StackAddon")
+		assert.equals("StackAddon", StackAddonFolder)
+		assert.equals("Interface/AddOns/StackAddon/Core/Init.lua:3: in function 'Here'\n...\n", StackAddonFirst)
+		assert.equals("Interface/AddOns/StackAddon/Core/Init.lua:5: in main chunk\n...\n", StackAddonCaller)
+	end)
+
+	it("keeps the first count1 and last count2 lines of debugstack", function()
+		local function Deep(n)
+			if n == 0 then return debugstack(1, 2, 1) end
+			return (Deep(n - 1))
+		end
+		local lines = {}
+		for line in Deep(5):gmatch("[^\n]+") do lines[#lines + 1] = line end
+		assert.equals(4, #lines)
+		assert.is_not_nil(lines[1]:find("client_gaps_spec.lua:%d+: in function 'Deep'"), lines[1])
+		assert.equals("...", lines[3])
+		assert.equals("", debugstack(1000))
+		local thread = coroutine.create(function() coroutine.yield() end)
+		coroutine.resume(thread)
+		-- With a thread, its stack: yield, then the coroutine's function.
+		local stack = debugstack(thread)
+		assert.equals("[C]:", stack:sub(1, 4))
+		assert.is_not_nil(stack:find("\n[^\n]*client_gaps_spec%.lua:%d+: in function <"), stack)
+	end)
+
+	it("runs OnAttributeChanged on every SetAttribute, and not for SetAttributeNoHandler", function()
+		local frame = CreateFrame("Frame")
+		local changes = {}
+		frame:SetScript("OnAttributeChanged", function(_, name, value) changes[#changes + 1] = name .. "=" .. tostring(value) end)
+		frame:SetAttribute("panel-update", true)
+		frame:SetAttribute("panel-update", true)
+		frame:SetAttributeNoHandler("quiet", 1)
+		assert.same({ "panel-update=true", "panel-update=true" }, changes)
+		assert.equals(1, frame:GetAttribute("quiet"))
+	end)
+
+	it("keeps the joined value of concatenated secrets", function()
+		local joined = Mock.Secret("Tester") .. " " .. Mock.Secret("Smith")
+		assert.is_true(Mock.IsSecret(joined))
+		assert.equals("Tester Smith", joined.secretValue)
+	end)
+
+	it("answers an empty edit box's text with an empty string", function()
+		local box = CreateFrame("EditBox", nil, UIParent)
+		assert.equals("", box:GetText())
+		box:SetText("12")
+		assert.equals("12", box:GetText())
+	end)
+end)
