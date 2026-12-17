@@ -49,15 +49,39 @@ function Proxy(path)
 	})
 end
 
-local systems = {}
-for _, path in ipairs(Lines("find '" .. docsDir .. "' -name '*.lua' | LC_ALL=C sort")) do
-	local env = setmetatable({
-		APIDocumentation = { AddDocumentationTable = function(_, t) systems[#systems + 1] = t end },
-	}, { __index = function(_, key) return Proxy(key) end })
-	local chunk = assert(loadfile(path))
-	setfenv(chunk, env)
-	chunk()
+local docFiles = Lines("find '" .. docsDir .. "' -name '*.lua' | LC_ALL=C sort")
+
+-- The documentation tables, with `globals` (Enum, Constants) answering the
+-- names they read and proxies for the rest.
+local function LoadSystems(globals)
+	local systems = {}
+	for _, path in ipairs(docFiles) do
+		local env = setmetatable({
+			APIDocumentation = { AddDocumentationTable = function(_, t) systems[#systems + 1] = t end },
+		}, { __index = function(_, key) return globals[key] or Proxy(key) end })
+		local chunk = assert(loadfile(path))
+		setfenv(chunk, env)
+		chunk()
+	end
+	return systems
 end
+
+local function Tables(systems, kind)
+	local list = {}
+	for _, system in ipairs(systems) do
+		for _, t in ipairs(system.Tables or {}) do
+			if t.Type == kind then list[#list + 1] = t end
+		end
+	end
+	return list
+end
+
+-- A table whose missing keys are proxies, so unresolved references stay expressions.
+local function Known(values, path)
+	return setmetatable(values, { __index = function(_, key) return Proxy(path .. "." .. key) end })
+end
+
+local systems = LoadSystems({})
 
 -- "name:Type", with "?" when the argument may be omitted (nilable or defaulted).
 local function Field(arg)
@@ -99,8 +123,8 @@ local function Compact(fn, method, system)
 	return def
 end
 
-local snapshot = { version = version, functions = {}, enums = {}, events = {}, scriptObjects = {},
-	lua = { globals = {}, methods = {}, called = {} } }
+local snapshot = { version = version, functions = {}, enums = {}, enumMeta = {}, constants = {}, events = {},
+	scriptObjects = {}, lua = { globals = {}, methods = {}, called = {} } }
 for _, system in ipairs(systems) do
 	if system.Type == "ScriptObject" then
 		local methods = {}
@@ -116,12 +140,47 @@ for _, system in ipairs(systems) do
 		end
 		for _, event in ipairs(system.Events or {}) do snapshot.events[event.LiteralName] = true end
 	end
-	for _, t in ipairs(system.Tables or {}) do
-		if t.Type == "Enumeration" then
-			local values = {}
-			for _, field in ipairs(t.Fields or {}) do values[field.Name] = field.EnumValue end
-			snapshot.enums[t.Name] = values
+end
+-- Enum.<Name>Meta is the client's own: the docs give its three values.
+for _, t in ipairs(Tables(systems, "Enumeration")) do
+	local values = {}
+	for _, field in ipairs(t.Fields or {}) do values[field.Name] = field.EnumValue end
+	snapshot.enums[t.Name] = values
+	snapshot.enumMeta[t.Name] = { MinValue = t.MinValue, MaxValue = t.MaxValue, NumValues = t.NumValues }
+end
+
+-- Constants tables (Constants.LFG_ROLEConstants.LFG_ROLE_ANY). Values may
+-- read enums, enum metas and other constants, so the docs load again until no
+-- new value resolves. Values built from undocumented globals stay out.
+local enumGlobals = {}
+for name, values in pairs(snapshot.enums) do
+	enumGlobals[name] = Known(values, "Enum." .. name)
+	enumGlobals[name .. "Meta"] = Known(snapshot.enumMeta[name], "Enum." .. name .. "Meta")
+end
+-- A constant's value, or nil while it is an expression. The docs write an
+-- enum-typed value as the member's name ("CustomOptionTattoo").
+local function Resolved(field)
+	local enum = snapshot.enums[tostring(field.Type)]
+	if enum and type(field.Value) == "string" then return rawget(enum, field.Value) end
+	if type(field.Value) ~= "table" then return field.Value end
+end
+local resolvedCount, previousCount = 0, -1
+while resolvedCount ~= previousCount do
+	previousCount = resolvedCount
+	local constantGlobals = {}
+	for name, values in pairs(snapshot.constants) do constantGlobals[name] = Known(values, "Constants." .. name) end
+	local pass = LoadSystems({ Enum = Known(enumGlobals, "Enum"), Constants = Known(constantGlobals, "Constants") })
+	resolvedCount = 0
+	for _, t in ipairs(Tables(pass, "Constants")) do
+		local values = snapshot.constants[t.Name] or {}
+		for _, field in ipairs(t.Values or {}) do
+			local value = Resolved(field)
+			if value ~= nil then
+				values[field.Name] = value
+				resolvedCount = resolvedCount + 1
+			end
 		end
+		snapshot.constants[t.Name] = values
 	end
 end
 
@@ -274,7 +333,7 @@ local function Section(name, t, depth)
 	end
 	out[#out + 1] = indent .. "},"
 end
-for _, name in ipairs({ "functions", "enums", "events", "scriptObjects", "lua" }) do
+for _, name in ipairs({ "functions", "enums", "enumMeta", "constants", "events", "scriptObjects", "lua" }) do
 	Section(name, snapshot[name], 1)
 end
 out[#out + 1] = "}"
@@ -283,7 +342,7 @@ local file = assert(io.open(outFile, "w"))
 file:write(table.concat(out, "\n"), "\n")
 file:close()
 local counts = {}
-for _, name in ipairs({ "functions", "enums", "events" }) do
+for _, name in ipairs({ "functions", "enums", "constants", "events" }) do
 	counts[#counts + 1] = #Keys(snapshot[name]) .. " " .. name
 end
 print(string.format("Wrote %s (%s, %s)", outFile, version, table.concat(counts, ", ")))
