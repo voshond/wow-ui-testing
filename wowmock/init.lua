@@ -21,6 +21,7 @@ local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
 local World = require("wowmock.world")
+local MinimapEngine = require("wowmock.minimap")
 local ClientData = require("wowmock.clientdata")
 Mock.API = API
 Mock.State = State
@@ -1829,6 +1830,7 @@ function Mock.Advance(seconds, step)
 		Mock.time = start + seconds * index / steps
 		Mock.tickTime = elapsed
 		World.Step(elapsed)
+		MinimapEngine.Step()
 		RunDueTimers()
 		for _, obj in ipairs(registry) do
 			local onUpdate = obj.__state.scripts and obj.__state.scripts.OnUpdate
@@ -1883,6 +1885,9 @@ Mock.intrinsics = {}
 -- like the client). An intrinsic's content comes before the templates'.
 function Mock.NewFrame(frameType, name, parent, template)
 	local intrinsic = Mock.intrinsics[frameType]
+	-- Blizzard_Minimap's Minimap takes over from the one Mock.Install made.
+	local standIn = name == "Minimap" and rawget(_G, "Minimap")
+	if standIn then Methods.Hide(standIn) end
 	local obj = NewObject(intrinsic and intrinsic.type or frameType or "Frame", parent, name)
 	obj.__state.template = template
 	if template and template:find("Secure", 1, true) then obj.__state.protected = true end
@@ -1944,12 +1949,67 @@ local function HexColor(hex)
 	return NewColor(Channel(1), Channel(3), Channel(5))
 end
 
--- Enums the client has outside its API documentation. GameMode is the Forever
+-- Enums the client has outside its API documentation. GameMode and GameRule are the Forever
 -- client's, from Ketho/BlizzardInterfaceResources (branch forever, commit
 -- bac27281b3ee, Resources/LuaEnum.lua). StoreError is in no dump: retail's
 -- values as stand-ins.
 local UNDOCUMENTED_ENUMS = {
 	GameMode = { Standard = 1, Plunderstorm = 2, WoWHack = 3 },
+	GameRule = {
+		NoDebuffLimit = 1, CharNameReservationEnabled = 2, MaxCharReservationsPerRealm = 3,
+		MaxAccountCharReservationsPerContentset = 4, EtaRealmLaunchTime = 5, TrivialGroupXPPercent = 7,
+		CharReservationsPerRealmReopenThreshold = 8, DisablePct = 9, HardcoreRuleset = 10,
+		ReplaceAbsentGmSeconds = 11, ReplaceGmRankLastOnlineSeconds = 12, GameMode = 13, CharacterlessLogin = 14,
+		VanillaNpcKnockback = 16, Runecarving = 17, TalentRespecCostMin = 18, TalentRespecCostMax = 19,
+		TalentRespecCostStep = 20, VanillaRageGenerationModifier = 21, SelfFoundAllowed = 22, DisableHonorDecay = 23,
+		MaxLootDropLevel = 25, MicrobarScale = 26, MaxUnitNameDistance = 27, MaxNameplateDistance = 28,
+		UserAddonsDisabled = 29, UserScriptsDisabled = 30, NonPlayerNameplateScale = 31, ForcedPartyFrameScale = 32,
+		CustomActionbarOverlayHeightOffset = 33, ForcedChatLanguage = 34, LandingPageFactionID = 35,
+		CollectionsPanelDisabled = 36, CharacterPanelDisabled = 37, ProfessionsPanelDisabled = 38,
+		TalentsPanelDisabled = 39, AchievementsPanelDisabled = 40, CommunitiesPanelDisabled = 41,
+		EncounterJournalDisabled = 42, FinderPanelDisabled = 43, StoreDisabled = 44, HelpPanelDisabled = 45,
+		GuildsDisabled = 46, QuestLogMicrobuttonDisabled = 47, MapPlunderstormCircle = 48,
+		AfterDeathSpectatingUI = 49, FrontEndChat = 50, UniversalNameplateOcclusion = 51, FastAreaTriggerTick = 52,
+		AllPlayersAreFastMovers = 53, IgnoreChrclassDisabledFlag = 54, CharacterCreateUseFixedBackgroundModel = 55,
+		ForceAlteredFormsOn = 56, PlayerNameplateDifficultyIcon = 57, PlayerNameplateAlternateHealthColor = 58,
+		AlwaysAllowAlliedRaces = 59, ActionbarIconIntroDisabled = 60, ReleaseSpiritGhostDisabled = 61,
+		DeleteItemConfirmationDisabled = 62, ChatLinkLevelToastsDisabled = 63, BagsUIDisabled = 64,
+		PetBattlesDisabled = 65, PerksProgramActivityTrackingDisabled = 66, MaximizeWorldMapDisabled = 67,
+		WorldMapTrackingOptionsDisabled = 68, WorldMapTrackingPinDisabled = 69, WorldMapHelpPlateDisabled = 70,
+		QuestLogPanelDisabled = 71, QuestLogSuperTrackingDisabled = 72, TutorialFrameDisabled = 73,
+		IngameMailNotificationDisabled = 74, IngameCalendarDisabled = 75, IngameTrackingDisabled = 76,
+		IngameWhoListDisabled = 77, RaceAlteredFormsDisabled = 78, IngameFriendsListDisabled = 79,
+		MacrosDisabled = 80, CompactRaidFrameManagerDisabled = 81, EditModeDisabled = 82,
+		InstanceDifficultyBannerDisabled = 83, FullCharacterCreateDisabled = 84, TargetFrameBuffsDisabled = 85,
+		UnitFramePvPContextualDisabled = 86, ActionCombatTargetLockEnabled = 87, BlockWhileSheathedAllowed = 88,
+		AeLootDisabled = 89, BinarySpellPushbackResist = 90, VanillaAccountMailInstant = 91,
+		ClearMailOnRealmTransfer = 92, PremadeGroupFinderStyle = 93, PlunderstormAreaSelection = 94,
+		GroupFinderCapabilities = 98, WorldMapLegendDisabled = 99, WorldMapFrameStrata = 100,
+		MerchantFilterDisabled = 101, HousingDashboardDisabled = 102, AutoAttacksDisabled = 103,
+		ObjectiveTrackerDisabled = 104, PlayerCastBarDisabled = 105, TargetCastBarDisabled = 106,
+		NameplateCastBarDisabled = 107, SummoningStones = 108, TransmogEnabled = 109, SingleTargetComboPoints = 112,
+		DisableRealmSelection = 113, DisableCampsites = 114, UseSimpleCharacterSelectList = 115, HideFaction = 116,
+		DisableVas = 119, PersonalResourceDisplayDisabled = 129, TargetFrameDisabled = 130,
+		PlayerFrameDisabled = 131, MailGameRule = 132, ForcedMultiActionBarSetting = 133,
+		HideAllMultiActionBars = 135, TimerunningAllowed = 137, MaxCharactersPerContentSet = 139,
+		MinUndeleteLevelRequired = 140, DoesNotCountTowardAccountCharacterMax = 142, WorldMapDisabled = 145,
+		MinimapDisabled = 146, RepairArmorDisabled = 147, EjSuggestedContentDisabled = 148, EjDungeonsDisabled = 149,
+		EjRaidsDisabled = 150, EjItemSetsDisabled = 151, GdapiCharacterProfileDisabled = 153, HousingEnabled = 154,
+		RestrictedAchievementCategoryID = 155, EjJourneysDisabled = 156, LootMethodStyle = 157,
+		ExperienceBarDisabled = 159, HideUnavailableTransmogSlots = 160, HideTransmogZeroCost = 161,
+		DisableQuickJoin = 162, DisableRaidGroups = 163, UseGameTableVariation = 164,
+		ActionButtonTypeOverlayStrategy = 165, RecommendLeastPopulatedRealm = 169, BagSpaceOverride = 172,
+		UnflaggedPlayersCanAttackPvPFlaggedPlayers = 173, CreatureDamageMultiplierAllowedSources = 174,
+		EnableAmmoSystem = 177, DisallowAbandoningLastPet = 180, ThrownWeaponsUseDurability = 181,
+		AutoLearnPetSpells = 182, PvPInitialRatingOverride = 190, RPEDisabled = 195, QuestLootRoundRobin = 197,
+		StandardQuestXPDecayLevelOffset = 199, MinimumXPDecayCoefficient = 200,
+		ReagentBagsFitItemsOfTheirBagFamily = 206, FishingClassicDifficulty = 209, CraftFromBankRestricted = 211,
+		PvPRuleset = 213, RPRuleset = 214, DynamicDistrictAffinityAssignmentAlgorithm = 216,
+		TrackAchievementsDisabled = 228, EnableDifficultyMessages = 237, DontAllowPartialTicks = 241,
+		EnableMaxBuffLevelDifference = 242, PreventXPAndLootForExcessiveOutsideHelp = 243,
+		ManaRegenBonusStatMeansMp5 = 244, CannotSkinCreaturesTooHighLevelForYourSkinningSkill = 247,
+		RangedAttackDelay = 249, AllowEmptyLoot = 251, WeaponSwapIgnoresCombatSwapCd = 252,
+		PreventUnlootableItemsFromDropping = 253, RequirePvPFlagForPvPKillCredit = 255, },
 	StoreError = { InvalidPaymentMethod = 0, PaymentFailed = 1, WrongCurrency = 2, BattlepayDisabled = 3,
 		InsufficientBalance = 4, Other = 5, AlreadyOwned = 6, ParentalControlsNoPurchase = 7, PurchaseDenied = 8,
 		ConsumableTokenOwned = 9, TooManyTokens = 10, ItemUnavailable = 11, ClientRestricted = 12 },
@@ -2195,6 +2255,20 @@ function Mock.Install()
 	-- Milliseconds on the mock clock, so profiling code stays reproducible.
 	_G.debugprofilestop = function() return Mock.time * 1000 end
 	_G.GetServerTime = function() return 1700000000 + math.floor(Mock.time) end
+	-- The server clock as a CalendarTime (UTC); day runs 06:00 to 18:00.
+	local function CalendarTime()
+		local date = os.date("!*t", GetServerTime())
+		return { year = date.year, month = date.month, monthDay = date.day, weekday = date.wday, hour = date.hour,
+			minute = date.min }
+	end
+	_G.C_DateAndTime = {
+		GetCurrentCalendarTime = CalendarTime,
+		GetServerTimeLocal = function() return GetServerTime() end,
+		IsDayTime = function()
+			local hour = CalendarTime().hour
+			return hour >= 6 and hour < 18
+		end,
+	}
 	_G.GetLocale = function() return "enUS" end
 	_G.GetRealmName = function() return "TestRealm" end
 	_G.GetCurrentRegion = function() return 3 end
@@ -2409,6 +2483,13 @@ function Mock.Install()
 		local count = 0
 		for _ in pairs(t) do count = count + 1 end
 		return count
+	end
+	-- Blizzard_SharedXMLBase's tContains is this one.
+	table.contains = function(t, value)
+		for _, field in pairs(t) do
+			if field == value then return true end
+		end
+		return false
 	end
 	for name, fn in pairs(LUA_ALIASES) do _G[name] = fn end
 	_G.strsplit = StrSplit
@@ -2648,6 +2729,7 @@ function Mock.Install()
 		IsHardcoreActive = function() return false end,
 	}
 	_G.C_Glue = { IsOnGlueScreen = function() return false end }
+	_G.C_EventUtils = { IsEventValid = function(event) return API.Snapshot().events[event] == true end }
 	-- Item quality colours without overrides (the client's defaults).
 	local QUALITY_COLORS = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }
 	local function QualityColor(quality) return HexColor(QUALITY_COLORS[quality] or "ffffff") end
@@ -2659,11 +2741,15 @@ function Mock.Install()
 	_G.C_InputInterfaceStyle = { GetCurrentStyle = function() return Enum.InputDeviceInterfaceType.Mkb end }
 	-- The client's effects come from its database; the mock has none.
 	_G.C_ScriptedAnimations = { GetAllScriptedAnimationEffects = function() return {} end }
+	-- Model scenes too: a scene ID finds nothing, so ModelSceneMixin draws none.
+	_G.C_ModelInfo = { GetModelSceneInfoByID = function() return nil end }
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
 	-- Position, zone and map data (wowmock/world.lua).
 	World.Install(Mock)
+	-- Zoom, view radius, pings and tracking (wowmock/minimap.lua).
+	MinimapEngine.Install(Mock)
 	require("wowmock.templates")()
 	-- Blizzard's own SharedXMLBase and SharedXML (wowmock/blizzard.lua).
 	local Blizzard = require("wowmock.blizzard")
@@ -2786,6 +2872,7 @@ function Mock.InstallUI()
 	_G.GetComboPoints = function() return Secret(Mock.comboPoints) end
 	-- The restricted client's units: a secret sample unit (wowmock/state.lua).
 	State.Install(Mock, State.RESTRICTED_SAMPLE, true)
+	MinimapEngine.InstallTooltipInfo()
 	RunExtensions("installUI")
 	Mock.EnforceAPI()
 end

@@ -322,6 +322,8 @@ local function InstallReaders()
 	_G.GetRealZoneText = function() return Mock.zone end
 	_G.GetSubZoneText = function() return Mock.subZone end
 	_G.GetMinimapZoneText = function() return Mock.subZone ~= "" and Mock.subZone or Mock.zone end
+	-- No zone has a PvP type: the mock has no zone PvP data.
+	_G.C_PvP = { GetZonePVPInfo = function() return nil, false, nil end }
 
 	_G.C_Map = {
 		GetMapInfo = MapInfo,
