@@ -22,6 +22,7 @@ local Mock = {}
 local API = require("wowmock.api")
 local State = require("wowmock.state")
 local World = require("wowmock.world")
+local Items = require("wowmock.items")
 local MinimapEngine = require("wowmock.minimap")
 local ClientData = require("wowmock.clientdata")
 Mock.API = API
@@ -2629,9 +2630,9 @@ function Mock.Install()
 		end,
 	}
 	-- Mock.cursorInfo holds GetCursorInfo's returns, e.g. { "spell", slot, bank, spellID }.
+	-- ClearCursor and stacks on the cursor are wowmock/items.lua's.
 	Mock.cursorInfo, Mock.spellBookOpened = nil, 0
 	_G.GetCursorInfo = function() if Mock.cursorInfo then return unpack(Mock.cursorInfo) end end
-	_G.ClearCursor = function() Mock.cursorInfo = nil end
 	_G.PlayerSpellsUtil = { OpenToSpellBookTab = function()
 		assert(not InCombatLockdown(), "The spellbook opener is disabled in combat")
 		Mock.spellBookOpened = Mock.spellBookOpened + 1
@@ -3086,6 +3087,8 @@ function Mock.Install()
 	State.Install(Mock, State.PLAIN_SAMPLE, false)
 	-- Position, zone and map data (wowmock/world.lua).
 	World.Install(Mock)
+	-- Bags, items, the cursor, trade and friends (wowmock/items.lua).
+	Items.Install(Mock)
 	-- Zoom, view radius, pings and tracking (wowmock/minimap.lua).
 	MinimapEngine.Install(Mock)
 	require("wowmock.templates")()

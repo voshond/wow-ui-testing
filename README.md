@@ -357,7 +357,7 @@ State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown end
 | `AddAura`, `UpdateAura`, `RemoveAura`, `ClearAuras` | `UNIT_AURA` with the client's update info |
 | `StartCast(unit, { channel = true? })`, `StopCast(unit, result?)` | `UNIT_SPELLCAST_START`, `_STOP`, `_SUCCEEDED`, `_INTERRUPTED`, `_FAILED`, `_CHANNEL_START`, `_CHANNEL_STOP` |
 | `SetCombat(bool)` | `PLAYER_REGEN_DISABLED`, `PLAYER_REGEN_ENABLED`, `UNIT_FLAGS` |
-| `SetTarget`, `SetFocus`, `SetPet`, `SetBoss(i)`, `SetArena(i)`, `RemoveUnit` | `PLAYER_TARGET_CHANGED` and `UNIT_TARGET`, `PLAYER_FOCUS_CHANGED`, `UNIT_PET`, `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ARENA_OPPONENT_UPDATE` |
+| `SetTarget`, `SetFocus`, `SetPet`, `SetBoss(i)`, `SetArena(i)`, `SetNpc`, `RemoveUnit` | `PLAYER_TARGET_CHANGED` and `UNIT_TARGET`, `PLAYER_FOCUS_CHANGED`, `UNIT_PET`, `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ARENA_OPPONENT_UPDATE` |
 | `SetGroup({ raid = bool?, members = { ... } })` | `GROUP_ROSTER_UPDATE` |
 
 - Setters take any unit token (`party3`, `raid17`, `boss2`, `partypet1`).
@@ -417,6 +417,60 @@ local position = C_Map.GetPlayerMapPosition(1429, "player")
   `position = { x, y }` on their map; a vignette also gives its `uiMapID`.
 - `Mock.Install` puts the player outdoors and standing in Stormwind City.
   `State.GetWorld()` returns the stored position for checks in specs.
+
+### Bags, items, trade and friends
+
+`wowmock/items.lua` adds bags, the item catalog, the cursor, the trade window
+and the friend list to `Mock.State`. Items are keyed by itemID. A bag is a
+list of slots, each `nil` or `{ itemID, stackCount, isLocked, isBound }`.
+
+```lua
+State.SetItems({ [2589] = { name = "Linen Cloth", icon = 132889, quality = 1, maxStack = 200 } })
+State.SetBags({ [0] = { { itemID = 2589, stackCount = 20 }, size = 16 } })
+State.OpenTrade("Alt-Realm")            -- UnitName("npc") is "Alt", "Realm"; TRADE_SHOW
+C_Container.PickupContainerItem(0, 1)   -- the stack is on the cursor, its slot locked
+ClickTradeButton(1)                     -- GetTradePlayerItemLink(1) is the stack's link
+State.CompleteTrade()                   -- the stack leaves the bag
+```
+
+| Setter | Events |
+| --- | --- |
+| `SetItems({ [itemID] = { name, icon, quality, itemType, itemSubType, equipLoc, classID, subClassID, maxStack, hasNoValue } })` | none |
+| `SetBags({ [bagID] = { slot, ..., size = n? } })` | `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
+| `OpenTrade(name, unitFields?)` | `TRADE_SHOW` |
+| `AcceptTrade(accepted?)` | `TRADE_ACCEPT_UPDATE` (the partner's side) |
+| `CloseTrade()` | `ITEM_LOCK_CHANGED` per offered stack, `TRADE_CLOSED` |
+| `CompleteTrade()` | `TRADE_ACCEPT_UPDATE`, `TRADE_CLOSED`, `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
+| `SetFriends({ FriendInfo, ... })` | `FRIENDLIST_UPDATE` |
+
+- `C_Container.GetContainerItemInfo` returns the client's `ContainerItemInfo`
+  table. The slot gives `stackCount`, `isLocked` and `isBound`, the item
+  gives `itemName`, `iconFileID`, `quality` and `hyperlink`, and a slot may
+  set any other field. `GetContainerNumSlots`, `GetContainerItemID` and
+  `GetContainerItemLink` read the same bags.
+- `C_Item.GetItemInfoInstant`, `GetItemIconByID` and `GetItemNameByID` take
+  an itemID, an item link or a known item's name. An item not in the
+  catalog returns nil.
+- `PickupContainerItem` on a stack locks its slot (`ITEM_LOCK_CHANGED`) and
+  puts it on the cursor (`CURSOR_CHANGED`, `CursorHasItem`, `GetCursorInfo`
+  returns `"item", itemID, link`). On another slot with a stack on the
+  cursor, it moves the stack there, adds it to the same item up to
+  `maxStack`, or swaps the two. `ClearCursor` unlocks the stack. A locked
+  slot cannot be picked up.
+- `ClickTradeButton(i)` with a stack on the cursor puts it in trade slot
+  `i`, and a stack already there goes back to its bag. With an empty cursor
+  it picks the slot's stack up. Stacks in the trade stay locked in their
+  bags. A change to the offer resets both accept states.
+- `InitiateTrade(unit)` only records the request: answer it with
+  `State.OpenTrade`. `CloseTrade` closes the window as `State.CloseTrade`
+  does. `CompleteTrade` does not fire the client's `UI_INFO_MESSAGE`.
+- `SetFriends` fills missing `FriendInfo` fields with a connected level 60
+  friend and puts online friends first. `C_FriendList.ShowFriends` fires
+  `FRIENDLIST_UPDATE` on the next `Mock.RunTimers` or `Mock.Advance`.
+- `Mock.Install` gives an empty 16 slot backpack, no other bags, no items
+  and no friends. `State.GetTrade()` returns the open trade and the
+  requested names, and `State.GetItems()` the bags, items, cursor and
+  friends, for checks in specs.
 
 ### Minimap
 
