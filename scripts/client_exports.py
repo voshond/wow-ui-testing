@@ -29,10 +29,14 @@ BLIZZARD_ADDONS = (
     "Blizzard_LoadLocale", "Blizzard_SharedXMLGame", "Blizzard_UIPanelTemplates", "Blizzard_GameTooltip",
     "Blizzard_Minimap", "Blizzard_GamepadSmartNavigation", "Blizzard_StaticPopup", "Blizzard_ItemButton",
     "Blizzard_AutoComplete", "Blizzard_MoneyFrame", "Blizzard_AccessibilityTemplates", "Blizzard_GameMenuEsc",
-    "Blizzard_GamepadSharedUtility",
+    "Blizzard_GamepadSharedUtility", "Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager",
 )
-# Files of Blizzard addons the mock loads only in part (wowmock/blizzard.lua, DIALOG_FILES).
-BLIZZARD_FILES = ("Blizzard_StaticPopup_Game/GameDialog.*", "Blizzard_StaticPopup_Game/Mainline/GameDialog.*")
+# Files of Blizzard addons the mock loads only in part (wowmock/blizzard.lua: DIALOG_FILES, LoadTradeFrame).
+BLIZZARD_FILES = (
+    "Blizzard_StaticPopup_Game/GameDialog.*", "Blizzard_StaticPopup_Game/Mainline/GameDialog.*",
+    "Blizzard_UIPanels_Game/Mainline/TradeFrame.*", "Blizzard_FrameXMLUtil/Camelot/NameUtil.lua",
+    "Blizzard_UnitFrame/Mainline/UnitFrame.lua",
+)
 
 
 def digest(data):

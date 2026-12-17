@@ -37,7 +37,9 @@ local Mock -- the mock this state is installed into (Items.Install)
 local items -- itemID -> item record (SetItems)
 local bags -- bagID -> { size = n, [slot] = slot record }
 local held -- the bag slot whose stack is on the cursor: { bag, slot }, or nil
-local trade -- the open trade: { name, slots = { [i] = { bag, slot } }, player, target }, or nil
+-- The open trade, or nil: { name, slots = { [i] = { bag, slot } }, player, target,
+-- targetItems = { [i] = slot record }, playerMoney, targetMoney }
+local trade
 local tradeRequests -- names InitiateTrade asked, in order
 local friends -- FriendInfo records, online first
 local nextFriendGuid
@@ -245,13 +247,50 @@ function State.OpenTrade(name, fields)
 	unit.name, unit.realm = name:match("^([^-]+)-?(.*)$")
 	if unit.realm == "" then unit.realm = nil end
 	State.SetNpc(unit)
-	trade = { name = name, slots = {}, player = 0, target = 0 }
+	trade = { name = name, slots = {}, player = 0, target = 0, targetItems = {}, playerMoney = 0, targetMoney = 0 }
 	Fire("TRADE_SHOW")
 end
 
+--[[
+The trade partner's offer: `items` ({ [slot] = { itemID, stackCount, isUsable,
+enchantment } }, slots 1 to 7) replaces their items and `money` (copper, nil
+keeps it) their money. Fires TRADE_TARGET_ITEM_CHANGED for each slot it sets
+or empties, TRADE_MONEY_CHANGED when the money changed, then takes back both
+accepts. A stand-in: the client may skip slots that stay the same.
+]]
+function State.SetTradeTarget(items, money)
+	assert(trade, "SetTradeTarget: no trade is open")
+	local changed = false
+	for i = 1, TRADE_SLOTS do
+		local old, new = trade.targetItems[i], items and items[i]
+		if new then
+			assert(type(new.itemID) == "number", "SetTradeTarget: slot " .. i .. " has no itemID")
+			new = Copy(new)
+			new.stackCount = new.stackCount or 1
+			if new.isUsable == nil then new.isUsable = true end
+		end
+		trade.targetItems[i] = new
+		if old or new then
+			changed = true
+			Fire("TRADE_TARGET_ITEM_CHANGED", i)
+		end
+	end
+	if money and money ~= trade.targetMoney then
+		trade.targetMoney = money
+		changed = true
+		Fire("TRADE_MONEY_CHANGED")
+	end
+	if changed then ResetAccept() end
+end
+
 -- The trade partner accepts (true) or takes it back: TRADE_ACCEPT_UPDATE.
+-- When the player accepted already, the trade completes (State.CompleteTrade).
 function State.AcceptTrade(accepted)
 	assert(trade, "AcceptTrade: no trade is open")
+	if accepted ~= false and trade.player == 1 then
+		State.CompleteTrade()
+		return
+	end
 	trade.target = accepted == false and 0 or 1
 	FireAccept()
 end
@@ -265,9 +304,12 @@ end
 Completes the open trade: both sides accept (TRADE_ACCEPT_UPDATE), the
 player's stacks leave their bags, the client says so (UI_INFO_MESSAGE with
 LE_GAME_ERR_TRADE_COMPLETE and ERR_TRADE_COMPLETE), the window closes
-(TRADE_CLOSED), then BAG_UPDATE for each bag and BAG_UPDATE_DELAYED.
-Stand-ins: LE_GAME_ERR_TRADE_COMPLETE's value (wowmock/init.lua) and the
-place of UI_INFO_MESSAGE among the events. Returns the stacks traded away.
+(TRADE_CLOSED), then BAG_UPDATE for each bag that changed and
+BAG_UPDATE_DELAYED. The money both offered moves (GetMoney), then
+PLAYER_MONEY. Stand-ins:
+LE_GAME_ERR_TRADE_COMPLETE's value (wowmock/init.lua), the place of
+UI_INFO_MESSAGE and PLAYER_MONEY among the events, and the partner's items,
+which do not enter the bags. Returns the stacks traded away.
 ]]
 function State.CompleteTrade()
 	assert(trade, "CompleteTrade: no trade is open")
@@ -283,21 +325,29 @@ function State.CompleteTrade()
 			trade.slots[i] = nil
 		end
 	end
+	local money = trade.targetMoney - trade.playerMoney
 	Fire("UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE)
 	EndTrade()
-	FireBags(changed)
+	if next(changed) then FireBags(changed) end
+	if money ~= 0 then
+		Mock.money = Mock.money + money
+		Fire("PLAYER_MONEY")
+	end
 	return traded
 end
 
 -- The open trade for checks in specs: { name, items = { [slot] = ContainerItemInfo },
--- player, target } (accept states), or nil; and the names InitiateTrade asked.
+-- player, target (accept states), targetItems, playerMoney, targetMoney }, or
+-- nil; and the names InitiateTrade asked.
 function State.GetTrade()
 	local open
 	if trade then
-		open = { name = trade.name, items = {}, player = trade.player, target = trade.target }
+		open = { name = trade.name, items = {}, player = trade.player, target = trade.target,
+			targetItems = {}, playerMoney = trade.playerMoney, targetMoney = trade.targetMoney }
 		for i = 1, TRADE_SLOTS do
 			local slot = TradeSlotItem(i)
 			if slot then open.items[i] = ContainerItemInfo(slot) end
+			if trade.targetItems[i] then open.targetItems[i] = ContainerItemInfo(trade.targetItems[i]) end
 		end
 	end
 	return open, Copy(tradeRequests)
@@ -353,6 +403,27 @@ local function InstallReaders()
 			local item = items[ItemID(itemInfo)]
 			return item and item.name
 		end,
+		-- r, g, b and the hex color string of an item quality.
+		GetItemQualityColor = function(quality)
+			local hex = QUALITY_COLORS[quality] or QUALITY_COLORS[1]
+			local r, g, b = tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16), tonumber(hex:sub(7, 8), 16)
+			return r / 255, g / 255, b / 255, hex
+		end,
+		-- Blizzard's item buttons ask these for their icon overlay. The mock's
+		-- items are none of them.
+		IsCorruptedItem = function() return false end,
+		IsCosmeticItem = function() return false end,
+		IsCurioItem = function() return false end,
+		IsRelicItem = function() return false end,
+		IsDecorItem = function() return false end,
+	}
+	_G.C_AzeriteEmpoweredItem = { IsAzeriteEmpoweredItemByID = function() return false end }
+	_G.C_Soulbinds = { IsItemConduitByItemInfo = function() return false end }
+	_G.C_ItemSocketInfo = { IsArtifactRelicItem = function() return false end }
+	-- No item has a crafting quality.
+	_G.C_TradeSkillUI = {
+		GetItemCraftedQualityInfo = function() return nil end,
+		GetItemReagentQualityInfo = function() return nil end,
 	}
 	_G.C_Container = {
 		GetContainerNumSlots = function(bagID) return Bag(bagID).size end,
@@ -395,17 +466,68 @@ local function InstallReaders()
 		if name then tradeRequests[#tradeRequests + 1] = name end
 	end
 	_G.CloseTrade = function() EndTrade() end
+	-- The player cancels the trade: TRADE_CLOSED.
+	_G.CancelTrade = function() EndTrade() end
+	-- TradeFrame's Trade button. The player accepts: TRADE_ACCEPT_UPDATE(1, target).
+	-- When the partner accepted already, the trade completes (State.CompleteTrade).
+	_G.AcceptTrade = function()
+		if not trade or trade.player == 1 then return end
+		if trade.target == 1 then
+			State.CompleteTrade()
+			return
+		end
+		trade.player = 1
+		FireAccept()
+	end
+	-- TradeFrame's Cancel button while the player has accepted: takes it back.
+	_G.CancelTradeAccept = function()
+		if trade and trade.player == 1 then
+			trade.player = 0
+			FireAccept()
+		end
+	end
+	-- A stand-in: the client puts the spell on the cursor on the partner's
+	-- "will not be traded" item. The mock has no spell targeting, so nothing happens.
+	_G.ClickTargetTradeButton = function() end
 	_G.GetTradePlayerItemLink = function(index)
 		local slot = TradeSlotItem(index)
 		return slot and Link(slot.itemID)
 	end
+	-- An empty slot answers itemID 0: TradeFrame.lua compares it (itemID > 0).
+	-- The other values of an empty slot are a stand-in.
 	_G.GetTradePlayerItemInfo = function(index)
 		local slot = TradeSlotItem(index)
-		if slot then
-			local info = ContainerItemInfo(slot)
-			return info.itemName, info.iconFileID, info.stackCount, info.quality, nil, false, info.isBound, info.itemID
-		end
+		if not slot then return nil, nil, nil, nil, nil, false, false, 0 end
+		local info = ContainerItemInfo(slot)
+		return info.itemName, info.iconFileID, info.stackCount, info.quality, nil, false, info.isBound, info.itemID
 	end
+	_G.GetTradeTargetItemLink = function(index)
+		local slot = trade and trade.targetItems[index]
+		return slot and Link(slot.itemID)
+	end
+	_G.GetTradeTargetItemInfo = function(index)
+		local slot = trade and trade.targetItems[index]
+		if not slot then return nil, nil, nil, nil, nil, nil, 0 end
+		local info = ContainerItemInfo(slot)
+		return info.itemName, info.iconFileID, info.stackCount, info.quality, slot.isUsable, slot.enchantment,
+			slot.itemID
+	end
+	_G.GetPlayerTradeMoney = function() return trade and trade.playerMoney or 0 end
+	_G.GetTargetTradeMoney = function() return trade and trade.targetMoney or 0 end
+	-- The mock's cursor never holds money.
+	_G.GetCursorMoney = function() return 0 end
+	_G.C_TradeInfo = {
+		-- The player's money in the trade: PLAYER_TRADE_MONEY when it changed,
+		-- and both accepts are taken back.
+		SetTradeMoney = function(copper)
+			if not trade or copper == trade.playerMoney then return end
+			trade.playerMoney = copper
+			Fire("PLAYER_TRADE_MONEY")
+			ResetAccept()
+		end,
+		-- A stand-in: the client's warning about a changed offer is never shown.
+		ShouldShowTradeOfferWarning = function() return false end,
+	}
 	-- With a stack on the cursor: puts it in the trade slot, and the slot's
 	-- stack goes back to its bag. With an empty cursor: picks the slot's stack up.
 	_G.ClickTradeButton = function(index)

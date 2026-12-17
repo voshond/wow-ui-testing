@@ -194,6 +194,17 @@ Mock.Advance(2.5)
   Each step counts a frame in `Mock.frame`. `Mock.OnStep(fn)` runs
   `fn(elapsed, frame)` at the end of every step, to check invariants on each
   frame; it returns a function that removes the hook.
+- `GetPhysicalScreenSize()` returns `Mock.SCREEN` (a 1920x1080 display), so
+  `PixelUtil.GetPixelToUIUnitFactor()` is 768 / 1080. `debugstack(thread?,
+  start?, count1?, count2?)` returns the stack like the client: start 1 is
+  its caller, the first count1 (12) and last count2 (10) lines with `...`
+  between. Files `Loader.LoadToc` loaded show as
+  `Interface/AddOns/<addon>/<path>`, so an addon finds its folder with
+  `debugstack(1, 1, 0):match("AddOns[\\/](.-)[\\/]")`. Stand-in: the line
+  format is Lua's traceback (`path:line: in function 'name'`).
+- `SetAttribute` runs `OnAttributeChanged` on every set, also of the same
+  value (Blizzard's panel manager relies on it), and `SetAttributeNoHandler`
+  sets without it. An empty edit box's `GetText()` is `""`.
 - Errors raise by default, so a spec fails at the first one. With
   `Mock.collectErrors = true` an error in a script, a timer or an `OnEvent`
   goes to `Mock.errors` with its traceback and to the handler the addon set
@@ -457,9 +468,10 @@ State.CompleteTrade()                   -- the stack leaves the bag
 | `SetItems({ [itemID] = { name, icon, quality, itemType, itemSubType, equipLoc, classID, subClassID, maxStack, hasNoValue } })` | none |
 | `SetBags({ [bagID] = { slot, ..., size = n? } })` | `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
 | `OpenTrade(name, unitFields?)` | `TRADE_SHOW` |
-| `AcceptTrade(accepted?)` | `TRADE_ACCEPT_UPDATE` (the partner's side) |
+| `SetTradeTarget({ [slot] = { itemID, stackCount, isUsable, enchantment } }?, money?)` | `TRADE_TARGET_ITEM_CHANGED` per slot set or emptied, `TRADE_MONEY_CHANGED`, `TRADE_ACCEPT_UPDATE` |
+| `AcceptTrade(accepted?)` | `TRADE_ACCEPT_UPDATE` (the partner's side); completes the trade when the player accepted already |
 | `CloseTrade()` | `ITEM_LOCK_CHANGED` per offered stack, `TRADE_CLOSED` |
-| `CompleteTrade()` | `TRADE_ACCEPT_UPDATE`, `UI_INFO_MESSAGE`, `TRADE_CLOSED`, `BAG_UPDATE` per bag, `BAG_UPDATE_DELAYED` |
+| `CompleteTrade()` | `TRADE_ACCEPT_UPDATE`, `UI_INFO_MESSAGE`, `TRADE_CLOSED`, `BAG_UPDATE` per changed bag, `BAG_UPDATE_DELAYED`, `PLAYER_MONEY` when money moved |
 | `SetFriends({ FriendInfo, ... })` | `FRIENDLIST_UPDATE` |
 
 - `C_Container.GetContainerItemInfo` returns the client's `ContainerItemInfo`
@@ -486,6 +498,21 @@ State.CompleteTrade()                   -- the stack leaves the bag
   `LE_GAME_ERR_TRADE_COMPLETE` and `ERR_TRADE_COMPLETE`. Stand-in: no client
   data gives the engine's `LE_GAME_ERR_*` values, so the mock numbers the
   messages it fires from 1 (`Mock.GAME_MESSAGES`, `GetGameMessageInfo`).
+- The client's trade functions act on the open trade, as `TradeFrame.xml`
+  calls them. `AcceptTrade()` accepts for the player
+  (`TRADE_ACCEPT_UPDATE(1, target)`), and completes the trade when the
+  partner accepted already. `CancelTradeAccept()` takes the player's accept
+  back. `CancelTrade()` closes the trade like `CloseTrade`.
+  `C_TradeInfo.SetTradeMoney(copper)` sets the player's money in the trade
+  (`PLAYER_TRADE_MONEY` and both accepts reset, only when it changed).
+  `GetPlayerTradeMoney`, `GetTargetTradeMoney`, `GetTradeTargetItemInfo` and
+  `GetTradeTargetItemLink` read the trade. Without a trade they do nothing
+  or answer 0 and nil.
+- Stand-ins: an empty trade slot answers `itemID` 0 (TradeFrame.lua compares
+  it) and nil for the rest. `ClickTargetTradeButton` does nothing (the mock
+  has no spell targeting), `C_TradeInfo.ShouldShowTradeOfferWarning` is
+  false, the cursor holds no money (`GetCursorMoney` is 0), and the
+  partner's items do not enter the bags when a trade completes.
 - `SetFriends` fills missing `FriendInfo` fields with a connected level 60
   friend and puts online friends first. `C_FriendList.ShowFriends` fires
   `FRIENDLIST_UPDATE` on the next `Mock.RunTimers` or `Mock.Advance`.
@@ -493,6 +520,32 @@ State.CompleteTrade()                   -- the stack leaves the bag
   and no friends. `State.GetTrade()` returns the open trade and the
   requested names, and `State.GetItems()` the bags, items, cursor and
   friends, for checks in specs.
+
+### Blizzard's TradeFrame
+
+Blizzard's own `TradeFrame` (Blizzard_UIPanels_Game's
+`Mainline/TradeFrame.lua` and `.xml`) is not loaded by default. One call
+loads it, and the Blizzard files it needs first, from the pinned source:
+
+```lua
+local Blizzard = require("wowmock.blizzard")
+
+Blizzard.LoadTradeFrame()   -- returns TradeFrame; once per Mock.Install
+State.OpenTrade("Alt")      -- TRADE_SHOW: TradeFrame_OnEvent shows it with ShowUIPanel
+```
+
+- It loads `GameTooltip.lua` after `TooltipDataHandler.lua` (in the other
+  order, `Mixin` fails with "mixin 1 is nil"), Camelot's `NameUtil.lua`,
+  `UnitFrame.lua` (`GetUnitName`), `Blizzard_ItemButton`,
+  `Blizzard_MoneyFrame` and `Blizzard_UIParentPanelManager` with its
+  `## Dep:` addons. `ShowUIPanel` places it as a left panel.
+- The frame runs on the mock's trade state: `ClickTradeButton`,
+  `State.SetTradeTarget` and both accepts update its slots and highlights,
+  its Trade button calls `AcceptTrade`, and Cancel calls
+  `CancelTradeAccept` or closes the trade. `TRADE_CLOSED` hides it.
+- The fixture scenario `trade-frame` draws it:
+  `luajit wowproof/cli.lua --config spec/fixtures/blizzard/wut.config.lua trade-frame`.
+  The money frames, stack counts and item icons do not draw yet.
 
 ### Minimap
 

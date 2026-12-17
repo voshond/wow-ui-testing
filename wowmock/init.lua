@@ -35,9 +35,14 @@ function Mock.Secret(value)
 	return setmetatable({ secretValue = value }, SecretMT)
 end
 
--- Concatenating secrets is allowed in the client and gives a secret string.
-SecretMT.__concat = function()
-	return Mock.Secret("concat")
+-- Concatenating secrets is allowed in the client and gives a secret string
+-- of the joined values.
+local function Plain(value)
+	if type(value) == "table" and getmetatable(value) == SecretMT then return value.secretValue end
+	return value
+end
+SecretMT.__concat = function(a, b)
+	return Mock.Secret(tostring(Plain(a)) .. tostring(Plain(b)))
 end
 
 function Mock.IsSecret(value)
@@ -230,6 +235,70 @@ local function BlamedAddon(level)
 	local last = Mock.addonDirs[#Mock.addonDirs]
 	return last and last.name or "UNKNOWN"
 end
+
+-- The path the client shows for a Lua chunk's source: files of an addon
+-- Loader.LoadToc loaded are "Interface/AddOns/<addon>/<path in its folder>",
+-- Blizzard's are their path from Interface/AddOns. Other sources keep Lua's
+-- short form.
+local function ClientPath(info)
+	local source = info.source
+	if source:sub(1, 1) == "@" then
+		local path = source:sub(2)
+		local best
+		for _, addon in ipairs(Mock.addonDirs) do
+			if path:sub(1, #addon.dir + 1) == addon.dir .. "/" and (not best or #addon.dir > #best.dir) then best = addon end
+		end
+		if best then return "Interface/AddOns/" .. best.name .. "/" .. path:sub(#best.dir + 2) end
+		local blizzard = path:match("/(Interface/AddOns/.+)$")
+		if blizzard then return blizzard end
+	end
+	return info.short_src
+end
+Mock.ClientPath = ClientPath
+
+-- One line of debugstack, as Lua's traceback words it.
+local function StackLine(info)
+	if info.what == "tail" then return "(tail call): ?" end
+	local where = info.what == "C" and "[C]" or ClientPath(info)
+	local line = info.currentline > 0 and where .. ":" .. info.currentline .. ":" or where .. ":"
+	if info.what == "main" then return line .. " in main chunk" end
+	if info.name then return line .. " in function '" .. info.name .. "'" end
+	if info.what == "C" then return line .. " ?" end
+	return line .. " in function <" .. where .. ":" .. info.linedefined .. ">"
+end
+
+-- debugstack(thread?, start?, count1?, count2?): the call stack from `start`
+-- (1, the function that calls debugstack), the first count1 (12) and the
+-- last count2 (10) lines with "..." between, each ending in a newline.
+-- Stand-ins: the client's exact line format (Lua's traceback lines here) and,
+-- with a thread, start 1 is the thread's innermost function.
+local function DebugStack(...)
+	local thread, start, count1, count2
+	if type((...)) == "thread" then
+		thread, start, count1, count2 = ...
+	else
+		start, count1, count2 = ...
+	end
+	start, count1, count2 = start or 1, count1 or 12, count2 or 10
+	local lines = {}
+	local level = thread and start - 1 or start + 1
+	while true do
+		local info
+		if thread then info = debug.getinfo(thread, level, "Sln") else info = debug.getinfo(level, "Sln") end
+		if not info then break end
+		lines[#lines + 1] = StackLine(info)
+		level = level + 1
+	end
+	if #lines > count1 + count2 then
+		local kept = {}
+		for i = 1, count1 do kept[#kept + 1] = lines[i] end
+		kept[#kept + 1] = "..."
+		for i = #lines - count2 + 1, #lines do kept[#kept + 1] = lines[i] end
+		lines = kept
+	end
+	return #lines > 0 and table.concat(lines, "\n") .. "\n" or ""
+end
+Mock.DebugStack = DebugStack
 
 -- Like the client, a protected call from addon code on a protected frame in
 -- combat is dropped: logged in Mock.blockedCalls ({ addon, call, stack }) and
@@ -811,9 +880,14 @@ end
 function Methods:IsForbidden() return false end
 function Methods:SetAttribute(name, value)
 	self.__state.attributes = self.__state.attributes or {}
-	local previous = self.__state.attributes[name]
 	self.__state.attributes[name] = value
-	if previous ~= value then self:RunScript("OnAttributeChanged", name, value) end
+	-- Every set, also of the same value: Blizzard's UIParentPanelManager sets
+	-- ("panel-update", true) for each panel update and relies on the handler.
+	self:RunScript("OnAttributeChanged", name, value)
+end
+function Methods:SetAttributeNoHandler(name, value)
+	self.__state.attributes = self.__state.attributes or {}
+	self.__state.attributes[name] = value
 end
 function Methods:GetAttribute(name) return self.__state.attributes and self.__state.attributes[name] end
 -- A frame's child frames (GetChildren) or its own regions (GetRegions), in
@@ -1156,6 +1230,8 @@ end
 function Methods:GetText()
 	local fs = ButtonFontString(self)
 	if fs then return fs.__state.text end
+	-- An empty edit box answers "" (MoneyInputFrame_GetCopper compares with it).
+	if self.__type == "EditBox" then return self.__state.text or "" end
 	return self.__state.text
 end
 function Methods:SetTextColor(r, g, b, a) self.__state.textColor = { r, g, b, a } end
@@ -2264,6 +2340,9 @@ local UNDOCUMENTED_ENUMS = {
 -- stand-ins, not the client's: GameRulesUtil only needs them distinct.
 local UNDOCUMENTED_CONSTANTS = {
 	AccountStoreConsts = { PlunderstormStoreFrontID = 1, WowhackStoreFrontID = 2 },
+	-- Camelot's NameUtil joins a name and its surname with the first. Stand-ins:
+	-- the docs give neither value; "-" is the realm separator of "Name-Realm".
+	CharacterNameSeparatorConsts = { CHARACTERNAME_SURNAME_SEPARATOR = " ", CHARACTERNAME_REALMNAME_SEPARATOR = "-" },
 }
 
 local function Copy(values)
@@ -2364,6 +2443,10 @@ local function InstallClientGlobals()
 	_G.RequestTimePlayed = noop
 	_G.GetScreenWidth = function() return UIParent.__state.width > 0 and UIParent.__state.width or Mock.SCREEN.width end
 	_G.GetScreenHeight = function() return UIParent.__state.height > 0 and UIParent.__state.height or Mock.SCREEN.height end
+	-- The display in device pixels: Mock.SCREEN, a 1920x1080 display unless a
+	-- spec changes it. PixelUtil divides the client's 768 unit screen by its height.
+	_G.GetPhysicalScreenSize = function() return Mock.SCREEN.width, Mock.SCREEN.height end
+	_G.debugstack = DebugStack
 
 	_G.StaticPopupDialogs = {}
 	_G.ChatFrame1 = NewObject("ScrollingMessageFrame", UIParent, "ChatFrame1")
