@@ -1564,8 +1564,8 @@ function Mock.Install()
 	end }
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
 	Mock.aurasSecret = false
-	-- Overrides the state for every unit when set (a spec's own role).
-	Mock.assignedRole = nil
+	-- A spec's own role for every unit; the default reads the state.
+	Mock.assignedRole = State.ROLE_FROM_STATE
 
 	_G.LibStub = nil
 	-- Frame templates by name (XML virtual frames, or a host's Lua builders):

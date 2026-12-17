@@ -25,6 +25,10 @@ player as raid1): a change fires its unit events once per token.
 ]]
 local State = {}
 
+-- Mock.assignedRole's default: UnitGroupRolesAssignedEnum reads the state.
+-- Any other value a spec sets, nil included, answers for every unit.
+State.ROLE_FROM_STATE = setmetatable({}, { __tostring = function() return "<role from state>" end })
+
 local Mock -- the mock this state is installed into (State.Install)
 local units -- token -> unit record, or false for a token without a unit
 local fallback -- the sample unit unset tokens copy, or nil
@@ -95,12 +99,13 @@ local function NewUnit(fields)
 	return unit
 end
 
--- The unit behind a token: its own record, a copy of the sample unit, or nil.
+-- The unit behind a token: its own record, a copy of the sample unit, or
+-- nil. The sample answers for any string, as the old mock did.
 local function Find(unit)
 	if type(unit) ~= "string" then return nil end
 	unit = unit:lower()
 	local record = units[unit]
-	if record == nil and fallback and IsToken(unit) then
+	if record == nil and fallback then
 		record = Copy(fallback)
 		units[unit] = record
 	end
@@ -697,16 +702,15 @@ local function InstallReaders()
 		local record = Find(unit)
 		return record ~= nil and record.inCombat == true
 	end
-	-- Mock.assignedRole, when set, answers for every unit.
 	_G.UnitGroupRolesAssigned = function(unit)
 		local record = Find(unit or "player")
 		return Hide(record and record.role or "NONE")
 	end
 	_G.UnitGroupRolesAssignedEnum = function(unit)
-		if Mock.assignedRole ~= nil then return Mock.assignedRole end
+		if Mock.assignedRole ~= State.ROLE_FROM_STATE then return Mock.assignedRole end
 		local record = Find(unit or "player")
 		local role = record and ROLES[record.role]
-		return Hide(role and Enum.LFGRole[role] or Enum.LFGRole.Damage)
+		return Hide(role and Enum.LFGRole[role])
 	end
 	_G.UnitInParty = function(unit)
 		local record = Find(unit or "player")
