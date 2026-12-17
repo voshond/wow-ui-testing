@@ -22,15 +22,28 @@ if options.help then
 end
 
 local Now = os.clock
+-- A memory-capped systemd scope stops every process in it with SIGTERM once
+-- the OOM killer hits one worker. The parent of a parallel run ignores SIGTERM
+-- so it outlives its workers and reports the spec files they did not finish.
+local IgnoreTerm = function() end
 do
 	local hasFfi, ffi = pcall(require, "ffi")
 	if hasFfi then
-		ffi.cdef("typedef struct { long tv_sec; long tv_nsec; } wowtest_timespec; int clock_gettime(int, wowtest_timespec *);")
+		ffi.cdef([[
+			typedef struct { long tv_sec; long tv_nsec; } wowtest_timespec;
+			int clock_gettime(int, wowtest_timespec *);
+			typedef void (*wowtest_handler)(int);
+			wowtest_handler signal(int, wowtest_handler);
+		]])
 		local spec = ffi.new("wowtest_timespec")
 		Now = function()
 			ffi.C.clock_gettime(1, spec)
 			return tonumber(spec.tv_sec) + tonumber(spec.tv_nsec) / 1e9
 		end
+		local SIGTERM, SIG_DFL, SIG_IGN = 15, ffi.cast("wowtest_handler", 0), ffi.cast("wowtest_handler", 1)
+		IgnoreTerm = function() ffi.C.signal(SIGTERM, SIG_IGN) end
+		-- Workers inherit the ignored SIGTERM from the parent: take it back.
+		if options.child then ffi.C.signal(SIGTERM, SIG_DFL) end
 	end
 end
 local startedAt = Now()
@@ -154,13 +167,27 @@ if parallel then
 	local forward = { "--config", Quote(configFile) }
 	for _, text in ipairs(options.names) do forward[#forward + 1] = "-t " .. Quote(text) end
 	for _, tag in ipairs(options.tags) do forward[#forward + 1] = "--tag " .. Quote(tag) end
-	local child = "exec " .. Quote(INTERPRETER) .. " " .. Quote(SCRIPT) .. " " .. table.concat(forward, " ")
-		.. ' --child "$0" "$1"'
+	-- Each worker leaves its exit status next to its result. Status 255 makes
+	-- xargs start no more workers once one was killed by a signal.
+	local child = Quote(INTERPRETER) .. " " .. Quote(SCRIPT) .. " " .. table.concat(forward, " ")
+		.. ' --child "$0" "$1"; code=$?; echo $code > "$0.exit"; [ $code -le 128 ] || exit 255'
+	IgnoreTerm()
 	os.execute(string.format("xargs -P %d -L 1 sh -c %s < %s", jobs, Quote(child), Quote(dir .. "/files")))
 	for index, key in ipairs(files) do
-		local chunk = loadfile(dir .. "/" .. index .. ".lua")
-		Collect(chunk and chunk() or { file = key, passed = 0, failed = 1, seconds = 0,
-			failures = { key .. " did not report a result (the spec process crashed)" } })
+		local result = dir .. "/" .. index .. ".lua"
+		local chunk = loadfile(result)
+		if chunk then
+			Collect(chunk())
+		else
+			local exit = io.open(result .. ".exit")
+			local code = exit and tonumber(exit:read("*l"))
+			if exit then exit:close() end
+			local reason = not code and "did not run: the run stopped after a worker was killed"
+				or code > 128 and string.format("did not finish: its worker was killed by signal %d%s", code - 128,
+					code == 137 and " (SIGKILL, from a memory cap or the OOM killer)" or "")
+				or string.format("did not finish: its worker exited with status %d before it reported a result", code)
+			Collect({ file = key, passed = 0, failed = 1, seconds = 0, failures = { key .. " " .. reason } })
+		end
 	end
 	os.execute("rm -rf " .. Quote(dir))
 else
