@@ -177,7 +177,7 @@ local function Color(element)
 end
 
 -- A Texture or FontString element on `frame`.
-local function CreateRegion(frame, element, kind, layer)
+local function CreateRegion(frame, element, kind, layer, sublevel)
 	local attributes = element.attributes
 	local name = ResolveName(attributes.name, frame)
 	local region
@@ -191,9 +191,9 @@ local function CreateRegion(frame, element, kind, layer)
 		if attributes.justifyV then region:SetJustifyV(attributes.justifyV) end
 		if Child(element, "Color") then region:SetTextColor(Color(element)) end
 	elseif kind == "Line" then
-		region = frame:CreateLine(name, layer)
+		region = frame:CreateLine(name, layer, nil, sublevel)
 	else
-		region = frame:CreateTexture(name, layer)
+		region = frame:CreateTexture(name, layer, nil, sublevel)
 		if attributes.file then region:SetTexture(attributes.file) end
 		if attributes.atlas then region:SetAtlas(attributes.atlas, True(attributes.useAtlasSize)) end
 		if attributes.alphaMode then region:SetBlendMode(attributes.alphaMode) end
@@ -263,7 +263,7 @@ local function BuildFrame(frame, element, path)
 	for _, layer in ipairs(layers and layers.children or {}) do
 		for _, region in ipairs(layer.children) do
 			if region.tag == "Texture" or region.tag == "FontString" or region.tag == "Line" then
-				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK")
+				CreateRegion(frame, region, region.tag, layer.attributes.level or "ARTWORK", tonumber(layer.attributes.textureSubLevel))
 			end
 		end
 	end
