@@ -81,7 +81,7 @@ Mock.RunTimers()
 ```
 
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
-  unit API that returns secrets. Extensions are kept by name: their `globals`
+  unit API that returns secrets (see [Game state](#game-state)). Extensions are kept by name: their `globals`
   are cleared on every install and their steps run before the API is enforced.
 - Every widget method and documented global is checked against the snapshot
   in `wowmock/snapshots/` (`Mock.API`): undocumented methods, missing
@@ -91,6 +91,55 @@ Mock.RunTimers()
   `obj.__calls`; `wowproof.adapters.mock_state` renders them.
 - `wowmock/api.lua` is plain Lua 5.1 without ffi, so other Lua hosts can
   `dofile` it and check their own mocks against the same snapshot.
+
+### Game state
+
+`wowmock/state.lua` (`Mock.State`) sets units, health, power, absorbs, auras,
+casts, combat, target, focus, pet, boss units and the group. Each setter
+stores the state and fires the events the client fires, so the addon updates
+itself from its own event handlers. The client's unit and aura functions
+(`UnitHealth`, `UnitCastingInfo`, `C_UnitAuras.GetAuraDataByIndex`, ...) read
+the same state.
+
+```lua
+local State = require("wowmock.state")
+
+Mock.Install()
+Loader.LoadToc("MyAddon/MyAddon.toc", "MyAddon")
+State.Preset("party")                 -- party of five in combat, a boss as target
+Mock.FireEvent("PLAYER_LOGIN")
+
+State.SetHealth("party2", 1200, 4000) -- UNIT_MAXHEALTH, UNIT_HEALTH
+local renew = State.AddAura("party2", { name = "Renew", spellId = 139, duration = 15 })
+State.StartCast("target", { name = "Fireball", spellId = 133, duration = 3 })
+State.StopCast("target", "interrupted")
+State.SetCombat(false)                -- PLAYER_REGEN_ENABLED after lockdown ends
+```
+
+| Setter | Events |
+| --- | --- |
+| `SetHealth(unit, cur, max?)` | `UNIT_MAXHEALTH`, `UNIT_HEALTH` |
+| `SetPower(unit, cur, max?, powerType?)` | `UNIT_DISPLAYPOWER`, `UNIT_MAXPOWER`, `UNIT_POWER_UPDATE` |
+| `SetAbsorbs(unit, { absorb, healAbsorb, incomingHeals })` | `UNIT_ABSORB_AMOUNT_CHANGED`, `UNIT_HEAL_ABSORB_AMOUNT_CHANGED`, `UNIT_HEAL_PREDICTION` |
+| `SetUnit(unit, fields)` | `UNIT_NAME_UPDATE`, `UNIT_LEVEL`, `UNIT_CONNECTION`, `UNIT_FLAGS`, `UNIT_FACTION`, `PLAYER_ROLES_ASSIGNED`, and the ones above |
+| `AddAura`, `UpdateAura`, `RemoveAura`, `ClearAuras` | `UNIT_AURA` with the client's update info |
+| `StartCast(unit, { channel = true? })`, `StopCast(unit, result?)` | `UNIT_SPELLCAST_START`, `_STOP`, `_SUCCEEDED`, `_INTERRUPTED`, `_FAILED`, `_CHANNEL_START`, `_CHANNEL_STOP` |
+| `SetCombat(bool)` | `PLAYER_REGEN_DISABLED`, `PLAYER_REGEN_ENABLED`, `UNIT_FLAGS` |
+| `SetTarget`, `SetFocus`, `SetPet`, `SetBoss(i)`, `SetArena(i)`, `RemoveUnit` | `PLAYER_TARGET_CHANGED` and `UNIT_TARGET`, `PLAYER_FOCUS_CHANGED`, `UNIT_PET`, `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ARENA_OPPONENT_UPDATE` |
+| `SetGroup({ raid = bool?, members = { ... } })` | `GROUP_ROSTER_UPDATE` |
+
+- Setters take any unit token (`party3`, `raid17`, `boss2`, `partypet1`).
+  `SetTarget("party2")` puts the same unit behind both tokens, so a change
+  to it fires its events for each of them. In a raid the player is `raid1`.
+- `State.Preset("solo" | "party" | "raid")` starts from `State.Clear()` and
+  builds the scenario through the setters: the player alone, a party of five
+  in combat against `boss1` as target, or a raid of twenty.
+- Until a scenario sets units, every token answers with a sample unit.
+  `State.Clear()` (and each preset) drops it, so only set units exist.
+- After `Mock.InstallUI()` the readers return secrets wherever the snapshot
+  says the restricted client does. Aura fields other than `auraInstanceID`
+  are secret while `Mock.aurasSecret` is true.
+- `State.Get(unit)` returns the stored unit for checks in specs.
 
 Regenerate a snapshot from a wow-ui-source checkout with
 `luajit scripts/api-snapshot.lua [source dir] [output]`.
