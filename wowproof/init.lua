@@ -11,23 +11,30 @@ local Proof = {}
 Proof.__index = Proof
 Proof.Scene, Proof.Layout, Proof.Paint, Proof.Raster, Proof.Sheet, Proof.Tree = Scene, Layout, Paint, Raster, Sheet, Tree
 
-local warnedFallback = false
+-- The last release with the svg backend, for hosts that still select it.
+local LAST_SVG_RELEASE = "v0.3.10"
 
--- "quads" (wowproof.quads and wowproof.rasterize) needs LuaJIT's ffi and
--- FreeType; without them the proof falls back to "svg" (rsvg-convert) and
--- warns once per process.
-local function Backend(wanted)
-	if wanted ~= "quads" then return wanted end
-	local ok, problem = pcall(require, "wowproof.glyphs")
-	if ok then return wanted end
-	if not warnedFallback then
-		warnedFallback = true
-		local reason = tostring(problem):match("^[^\n]*"):gsub(":%s*$", "")
-		io.stderr:write("wowproof: the quad backend needs LuaJIT and FreeType (libfreetype.so.6), so this run uses the svg backend: "
-			.. reason .. "\n")
+-- wowproof paints quads only (wowproof.quads and wowproof.rasterize), which
+-- needs LuaJIT's ffi and FreeType. Without them, or with the removed svg
+-- backend selected, Proof.New stops with one error that says why.
+local function CheckBackend(wanted)
+	if wanted == "svg" then
+		error("wowproof: the svg backend is gone since v0.4.0 (" .. LAST_SVG_RELEASE .. " was the last release with it). "
+			.. "Remove backend = \"svg\" and WOWPROOF_BACKEND=svg; quads write <name>.png and <name>.quads.txt.", 3)
 	end
-	return "svg"
+	if wanted ~= nil and wanted ~= "" and wanted ~= "quads" then
+		error("wowproof: unknown backend \"" .. tostring(wanted) .. "\"; the only backend is \"quads\"", 3)
+	end
+	if not pcall(require, "ffi") then
+		error("wowproof: Proof.New needs LuaJIT (its ffi paints the quads), and this runs on " .. _VERSION .. ". Run it with luajit.", 3)
+	end
+	local ok, problem = pcall(require, "wowproof.glyphs")
+	if not ok then
+		local reason = tostring(problem):match("^[^\n]*"):gsub(":%s*$", "")
+		error("wowproof: Proof.New needs FreeType (libfreetype.so.6) to draw text, and it did not load: " .. reason, 3)
+	end
 end
+Proof.LAST_SVG_RELEASE = LAST_SVG_RELEASE
 
 -- The client's screen is 768 UI units high at scale 1. A display of
 -- { width, height } device pixels gives the screen in UI units and the
@@ -43,6 +50,7 @@ Proof.CLIENT_HEIGHT = CLIENT_HEIGHT
 
 function Proof.New(options)
 	options = options or {}
+	CheckBackend(options.backend or os.getenv("WOWPROOF_BACKEND"))
 	local assets = options.assets or {}
 	local outDir = options.outDir or ".proof"
 	local screen, pixels = Display(options.display)
@@ -53,11 +61,8 @@ function Proof.New(options)
 		cacheDir = outDir .. "/.cache",
 		screen = options.screen or screen,
 		scale = options.scale or pixels or 2,
-		png = options.png ~= false,
 		title = options.title or "UI proof",
 		settle = options.settle,
-		-- "quads" (default) or "svg" (rsvg-convert, removed in the next minor release).
-		backend = Backend(options.backend or os.getenv("WOWPROOF_BACKEND") or "quads"),
 		entries = {},
 		images = {},
 		atlases = {},
@@ -69,16 +74,15 @@ local function LoadImage(self, key, locate)
 	if cached == nil then
 		local localFile = locate()
 		local png = localFile and Raster.ToPng(localFile, self.cacheDir)
-		local uri = png and Raster.DataUri(png)
 		cached = false
-		if uri then
+		if png then
 			local width, height = Raster.PngSize(png)
-			cached = { uri = uri, png = png, width = width, height = height }
+			cached = { png = png, width = width, height = height }
 		end
 		self.images[key] = cached
 	end
 	if not cached then return nil end
-	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height
+	return cached.png, cached.width, cached.height
 end
 
 function Proof:Image(file)
@@ -108,9 +112,8 @@ local function LoadAtlas(self, name)
 	local rect = { left = left, top = top, width = Pixel(info.right, width) - left, height = Pixel(info.bottom, height) - top }
 	if rect.width <= 0 or rect.height <= 0 then return false end
 	local crop = Raster.Crop(png, rect, self.cacheDir)
-	local uri = crop and Raster.DataUri(crop)
-	if not uri then return false end
-	return { uri = uri, png = crop, width = rect.width, height = rect.height,
+	if not crop then return false end
+	return { png = crop, width = rect.width, height = rect.height,
 		rect = { left = info.left, right = info.right, top = info.top, bottom = info.bottom },
 		tiles = { h = info.tilesH == true, v = info.tilesV == true } }
 end
@@ -122,7 +125,7 @@ function Proof:Atlas(name)
 		self.atlases[name] = cached
 	end
 	if not cached then return nil end
-	return self.backend == "quads" and cached.png or cached.uri, cached.width, cached.height, cached.rect, cached.tiles
+	return cached.png, cached.width, cached.height, cached.rect, cached.tiles
 end
 
 function Proof:Font(file)
@@ -202,60 +205,40 @@ function Proof:Render(region, options)
 	local layout = Layout.New(self.adapter, self.screen, { measure = self:Measurer(scale) })
 	if self.adapter.Settle then self.adapter.Settle(layout, region) end
 	if self.settle then self.settle(layout, region) end
-	local svg, info = Paint.Render({
+	local scene, info = Paint.Render({
 		adapter = self.adapter,
 		layout = layout,
 		root = region,
 		pad = options.pad,
 		scale = scale,
-		context = self.backend == "quads" and require("wowproof.quads").Context or nil,
 		fontFile = function(path) return self:FontFile(path) end,
 		debug = options.debug,
 		background = options.background,
 		image = function(file) return self:Image(file) end,
 		file = function(path) return self:File(path) end,
 		atlas = function(name) return self:Atlas(name) end,
-		font = function(file) return self:Font(file) end,
 		model = function(info) return self.assets.models and self.assets.models(info) end,
 	})
 	info.layout = layout
-	return svg, info
+	return scene, info
 end
 
 function Proof:Snapshot(region, name, options)
 	options = options or {}
-	local svg, info = self:Render(region, options)
+	local Quads, Rasterize = require("wowproof.quads"), require("wowproof.rasterize")
+	local scene, info = self:Render(region, options)
+	local scale = options.scale or self.scale
 	Raster.MakeDir(self.outDir)
 	local base = self.outDir .. "/" .. FileName(name)
-	local entry = { name = name, svg = base .. ".svg", width = info.width, height = info.height, regions = info.regions,
+	local entry = { name = name, quads = base .. ".quads.txt", width = info.width, height = info.height, regions = info.regions,
 		gaps = Tree.Gaps(self.adapter, region) }
-	local quads = self.backend == "quads"
 	if options.tree then
 		entry.tree = base .. ".tree.txt"
-		local view = { left = info.left, top = info.top, scale = (quads or self.png) and (options.scale or self.scale) or 1 }
-		Raster.Write(entry.tree, Tree.Render(self.adapter, info.layout, region, view))
+		Raster.Write(entry.tree, Tree.Render(self.adapter, info.layout, region, { left = info.left, top = info.top, scale = scale }))
 	end
-	if quads then
-		local Quads, Rasterize = require("wowproof.quads"), require("wowproof.rasterize")
-		entry.svg = base .. ".quads.txt"
-		Raster.Write(entry.svg, Quads.Dump(svg))
-		entry.png = Rasterize.Png(svg, options.scale or self.scale, base .. ".png")
-		if not entry.png then error("wowproof: ImageMagick could not write " .. base .. ".png", 2) end
-		self.entries[#self.entries + 1] = entry
-		return entry
-	end
-	Raster.Write(entry.svg, svg)
-	if self.png then
-		local fonts = self.assets.fonts and self.assets.fonts.dirs
-		self.fontConfig = self.fontConfig or Raster.FontConfig(fonts, self.cacheDir)
-		if Raster.Has("rsvg-convert") then
-			entry.png = Raster.SvgToPng(entry.svg, base .. ".png", options.scale or self.scale, self.fontConfig)
-			if not entry.png then
-				os.remove(base .. ".png")
-				error("wowproof: rsvg-convert could not render " .. entry.svg, 2)
-			end
-		end
-	end
+	Raster.Write(entry.quads, Quads.Dump(scene))
+	entry.png = Rasterize.Png(scene, scale, base .. ".png")
+	if not entry.png then error("wowproof: ImageMagick could not write " .. base .. ".png", 2) end
 	self.entries[#self.entries + 1] = entry
 	return entry
 end

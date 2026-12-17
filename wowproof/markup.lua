@@ -1,5 +1,5 @@
 -- The client's text escapes: |c and |cn colour codes, |r, |n, ||, the |4
--- plural, |H links, |K strings and the |T and |A inline icons. Plain Lua 5.1: wowmock and both paint backends parse text with it.
+-- plural, |H links, |K strings and the |T and |A inline icons. Plain Lua 5.1: wowmock and the quad painter parse text with it.
 local Markup = {}
 
 local function Fields(body)

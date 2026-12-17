@@ -1,9 +1,9 @@
 # wowproof
 
 Visual proof for World of Warcraft addon tests. wowproof takes the frame tree
-of a mocked client and renders it to PNG and an HTML contact sheet. Its default
-quad backend paints with its own rasteriser and needs LuaJIT, FreeType and
-ImageMagick (see the backend table under Use). ImageMagick also converts `.tga`/`.blp` textures.
+of a mocked client and renders it to PNG and an HTML contact sheet. It paints a
+flat quad list with its own rasteriser and needs LuaJIT, FreeType
+(`libfreetype.so.6`) and ImageMagick. ImageMagick also converts `.tga`/`.blp` textures.
 
 It never touches a widget directly. Everything goes through an **adapter**, so
 any mock (or any other frame model) can be rendered by writing one.
@@ -33,22 +33,16 @@ proof:Snapshot(MyFrame, "player-frame", { pad = 8, scale = 2, debug = false })
 proof:Sheet()
 ```
 
-| Backend | Selected by | Writes | Needs |
-| --- | --- | --- | --- |
-| `quads` | default | `<name>.png` and `<name>.quads.txt` | LuaJIT, FreeType (`libfreetype.so.6`), ImageMagick |
-| `svg` | `backend = "svg"` or `WOWPROOF_BACKEND=svg` | `<name>.svg`, and `<name>.png` with `png = true` | `rsvg-convert` (librsvg) and fontconfig for the PNG |
+Each snapshot writes `<name>.png` and `<name>.quads.txt`, the quad list as
+text and the readable output for diffs (`entry.png` and `entry.quads`). The
+glyphs come from the `.ttf` files in `fonts.dirs` (the file the font path
+names, else the one whose name has the family and weight `fonts.family`
+returns). Without LuaJIT or FreeType, `Proof.New` raises an error that names
+what is missing.
 
-The option wins over `WOWPROOF_BACKEND`. The quad backend paints a flat quad
-list with wowproof's own rasteriser. It takes the glyphs from the `.ttf` files
-in `fonts.dirs` (the file the font path names, else the one whose name has
-the family and weight `fonts.family` returns), and writes the quad list to
-`<name>.quads.txt` as the readable output for diffs. It always writes the
-PNG; `png` applies only to `svg`. Without LuaJIT or FreeType, `Proof.New`
-prints one warning to stderr and uses `svg`.
-
-The `svg` backend gets no new features: masks, blend modes, rotation, shadows,
-outlines, wrapping and "..." truncation exist only on `quads`. It goes away in the next minor
-release; see `docs/research/raster-backend.md`.
+The SVG backend is gone since v0.4.0; v0.3.10 is the last release with it.
+`backend = "svg"` or `WOWPROOF_BACKEND=svg` makes `Proof.New` raise an error
+that says so. The README's "Upgrading to v0.4.0" lists what a host changes.
 
 Text is measured once, by `wowproof.text`: it lays out a font string with
 the real font's advances and kerning at the device pixel size it draws at
@@ -56,8 +50,8 @@ the real font's advances and kerning at the device pixel size it draws at
 scale), wraps it at its width, and stops at `SetMaxLines` and the region
 height. A cut last line and a line wider than its region end in "...", as in
 the client; the measured width stays the text's. The layout gives the
-intrinsic size of font strings without a size (with LuaJIT), and the quad
-backend draws its glyphs at the layout's positions: the shadow first, at its
+intrinsic size of font strings without a size, and the quad
+painter draws its glyphs at the layout's positions: the shadow first, at its
 offset and colour, then `OUTLINE` and `THICKOUTLINE` as FreeType strokes of
 0.75 and 1.5 UI units, then the glyphs, inside the region's width.
 wowmock's string getters read the same layout.
@@ -77,9 +71,8 @@ assets.fonts = { dirs = { "MyAddon/Fonts" }, source = gameFonts }
 
 `settle = function(layout, region)` (optional) runs after layout and before
 painting, after the adapter's own `Settle`. It lets the host update state
-that depends on resolved sizes. If the PNG write fails (ImageMagick on
-`quads`, `rsvg-convert` on `svg`), the snapshot raises an error instead of
-writing an empty PNG.
+that depends on resolved sizes. If ImageMagick fails to write the PNG, the
+snapshot raises an error instead of writing an empty PNG.
 
 The mock adapter settles backdrops itself: like the client's
 `OnSizeChanged`, every `BackdropTemplate` frame sets its texture coordinates
@@ -170,48 +163,45 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   - atlases, cropped to their sub-rectangle; later texture coordinates map into it
   - tiling textures (`SetHorizTile`, `SetVertTile`, and atlases whose `tilesH` or `tilesV` is set
     in the atlas table) repeat at one texel per unit of the region
-  - `SetRotation`, on the quad backend: the shown texture coordinates turn
+  - `SetRotation`: the shown texture coordinates turn
     counterclockwise around the rotation point (the centre by default), in
     texture space as in the client, so a non-square texture skews. Past what
-    it shows, a rotated texture stretches its edge texels, unless it repeats.
-    The SVG backend tiles it instead
-  - anything else as a dashed placeholder titled with its path or atlas name
-  - masks, on the quad backend only: each mask multiplies the texture's alpha by its own
+    it shows, a rotated texture stretches its edge texels, unless it repeats
+  - anything else as a grey placeholder with a lighter border
+  - masks: each mask multiplies the texture's alpha by its own
     image's alpha over the mask's rect. A mask whose image can't be loaded falls back to
     an anti-aliased ellipse for the client's round mask files (`Scene.CIRCLE_MASK_FILES`)
     and to its plain rect otherwise. Outside its rect a `CLAMPTOBLACK…` mask hides the
     texture, a `REPEAT` mask repeats and any other mask stretches its edge
-  - blend modes and shading, on the quad backend only: `BLEND` draws over, `ADD` adds,
+  - blend modes and shading: `BLEND` draws over, `ADD` adds,
     `MOD` multiplies, `ALPHAKEY` draws opaque where alpha is above 0.8 and nothing
     elsewhere, and `DISABLE` draws opaque. A desaturated texture greys by luma
     (0.299, 0.587, 0.114) at its `desaturation`. A gradient multiplies the texture by
-    its corner colours; the SVG backend fills the gradient in place of a file texture
+    its corner colours
 - **Lines:** a quad from the start point to the end point, `SetThickness` across, with
   U running from start to end. It draws like a texture (colour, gradient, image, vertex
   colour, masks). A line without both ends or with no thickness draws nothing. Ends are
-  butt ends, so a path of lines shows notches at its joints, as in the client. The SVG
-  backend fills it with one colour, and with the placeholder colour for an image
+  butt ends, so a path of lines shows notches at its joints, as in the client
 - **Models:** `PlayerModel` and the other model frames through `assets.models(info)`, which gets
   the adapter's `Model(r)` and returns a texture path (resolved through `assets.textures`),
   `{ file, texCoords }`, or `{ path, texCoords }` for a local image used as is. The image covers the frame (centre-cropped to its aspect) at the frame's
-  alpha times the model alpha, desaturated by the model's desaturation. Without art it's a dashed
-  placeholder titled `model: <unit>`; a cleared model draws nothing.
-- **Cooldowns,** on the quad backend only: from the adapter's `Cooldown(r)`, the swipe darkens the
+  alpha times the model alpha, desaturated by the model's desaturation. Without art it's a placeholder;
+  a cleared model draws nothing.
+- **Cooldowns:** from the adapter's `Cooldown(r)`, the swipe darkens the
   remaining share of the duration, clockwise from 12 o'clock behind the hand (the elapsed share with
   `SetReverse`), in the swipe colour (`CooldownFrameTemplate`'s black at 0.64 by default) over its
   swipe texture, clipped to the frame. The edge is the edge texture on a frame-sized quad turned to the
   hand (the classic `Interface\Cooldown\edge` when its art is missing, else a thin gold line). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
   draws centred in the countdown font. A finished, cleared or zero-length cooldown draws nothing.
-- **Minimap,** masked on the quad backend only: from the adapter's `Minimap(r)`, the map is one
+- **Minimap:** from the adapter's `Minimap(r)`, the map is one
   plain colour (`Paint.MINIMAP_COLOR`) through the mask file. It is round for the client's round
   masks (`TempPortraitAlphaMask`, `Textures\MinimapMask` by default) and square for a solid file
   (`Interface\Buttons\WHITE8X8`). Like the client, the mask leaves the Minimap's child frames whole.
 - **Sliders and edit boxes:** a slider's thumb texture at its value, and an edit box's text inside
   its text insets, left-justified, one line centred or a multi-line box from the top.
-- **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
+- **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons.
 
-Rendering is deterministic: the same scene gives the same quad list (the same
-SVG on `svg`).
+Rendering is deterministic: the same scene gives the same quad list.
 
 ## Blizzard art
 

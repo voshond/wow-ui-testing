@@ -6,13 +6,7 @@ local Paint = require("wowproof.paint")
 local Quads = require("wowproof.quads")
 local Proof = require("wowproof")
 
-local function SystemFont()
-	local pipe = io.popen("fc-match -f '%{file}' sans 2>/dev/null")
-	local file = pipe and pipe:read("*a")
-	if pipe then pipe:close() end
-	if file and file:match("%.[ot]tf$") then return file end
-	return nil
-end
+local SystemFont = require("wowproof.spec.system_font")
 
 describe("wowproof pixels and small widgets on wowmock", function()
 	local adapter, frame

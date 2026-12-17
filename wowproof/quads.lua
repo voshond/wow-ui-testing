@@ -1,4 +1,4 @@
--- Paint backend that emits a flat quad list instead of SVG markup, like the
+-- The paint context's drawing primitives: a flat quad list, like the
 -- client's own batcher: 4 positions, 4 texture coordinates, 4 corner colours,
 -- a blend mode, a clip rect and an image (a PNG path or a glyph bitmap).
 -- Corners are in the client's SetTexCoord order: upper left, lower left,
@@ -56,10 +56,6 @@ function Context:Add(quad)
 		quad.desaturation = group.desaturation
 	end
 	quads[#quads + 1] = quad
-end
-
-function Context:Emit()
-	error("wowproof: the quad backend has no markup", 2)
 end
 
 function Context:ImageDef(key, load)
@@ -168,9 +164,6 @@ end
 function Context:PopMasks()
 	self.maskStack[#self.maskStack] = nil
 end
-
--- Image pieces multiply their texture by these colours.
-Context.tintsGradients = true
 
 -- The group's colour at each corner of target: its tint, or its gradient
 -- over the whole texture's rect, so nine-slice pieces share one gradient.

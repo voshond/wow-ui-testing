@@ -27,56 +27,65 @@ describe("wowproof package", function()
 		end
 	end)
 
-	it("base64-encodes like the standard alphabet", function()
-		assert.equals("", Raster.Base64(""))
-		assert.equals("TQ==", Raster.Base64("M"))
-		assert.equals("TWE=", Raster.Base64("Ma"))
-		assert.equals("TWFu", Raster.Base64("Man"))
-	end)
-
 	it("writes snapshots and a contact sheet", function()
 		local dir = io.popen("mktemp -d"):read("*l")
 		local scene = FakeScene.New()
 		local frame = scene.Node("Frame", scene.screen, { width = 20, height = 10, points = { { point = "CENTER" } } })
 		scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 1, 1, 1 } } })
-		local proof = Proof.New({ adapter = scene.adapter, outDir = dir, backend = "quads", title = "Fake" })
+		local proof = Proof.New({ adapter = scene.adapter, outDir = dir, title = "Fake" })
 		local entry = proof:Snapshot(frame, "white box")
 		proof:Fail("broken", "boom <here>")
 		local sheet = Raster.Read(proof:Sheet())
-		assert.equals(dir .. "/white-box.quads.txt", entry.svg)
+		assert.equals(dir .. "/white-box.quads.txt", entry.quads)
 		assert.equals(dir .. "/white-box.png", entry.png)
-		assert.is_true(Raster.Exists(entry.svg))
+		assert.is_true(Raster.Exists(entry.quads))
 		assert.is_true(Raster.Exists(entry.png))
 		assert.is_not_nil(sheet:find("1 snapshots, 1 failed", 1, true))
 		assert.is_not_nil(sheet:find("boom &lt;here&gt;", 1, true))
 		os.execute("rm -rf " .. Raster.Quote(dir))
 	end)
 
-	it("defaults to the quad backend and lets the option and WOWPROOF_BACKEND pick svg", function()
-		local scene = FakeScene.New()
-		assert.equals(os.getenv("WOWPROOF_BACKEND") or "quads", Proof.New({ adapter = scene.adapter }).backend)
-		assert.equals("svg", Proof.New({ adapter = scene.adapter, backend = "svg" }).backend)
+	-- The error Proof.New raises, with package.loaded and package.preload
+	-- swapped as `modules` gives them ({ name = loader or false }) and
+	-- os.getenv returning `env`'s values.
+	local function NewError(options, modules, env)
+		local saved, getenv = {}, os.getenv
+		modules = modules or {}
+		modules.wowproof = false
+		for name, loader in pairs(modules) do
+			saved[name] = { loaded = package.loaded[name], preload = package.preload[name] }
+			package.loaded[name], package.preload[name] = nil, loader or nil
+		end
+		os.getenv = function(name) if env and env[name] ~= nil then return env[name] end return getenv(name) end
+		local ok, problem = pcall(function()
+			options.adapter = FakeScene.New().adapter
+			return require("wowproof").New(options)
+		end)
+		os.getenv = getenv
+		for name, entry in pairs(saved) do package.loaded[name], package.preload[name] = entry.loaded, entry.preload end
+		assert.is_false(ok, "Proof.New did not fail")
+		return tostring(problem)
+	end
+
+	it("refuses the removed svg backend and names the last release with it", function()
+		for _, problem in ipairs({ NewError({ backend = "svg" }), NewError({}, nil, { WOWPROOF_BACKEND = "svg" }) }) do
+			assert.is_not_nil(problem:find("the svg backend is gone since v0.4.0 (" .. Proof.LAST_SVG_RELEASE
+				.. " was the last release with it)", 1, true), problem)
+			assert.is_not_nil(problem:find('Remove backend = "svg" and WOWPROOF_BACKEND=svg', 1, true), problem)
+		end
+		assert.equals("v0.3.10", Proof.LAST_SVG_RELEASE)
+		local unknown = NewError({ backend = "canvas" })
+		assert.is_not_nil(unknown:find('unknown backend "canvas"', 1, true), unknown)
 	end)
 
-	it("falls back to svg with one warning without LuaJIT or FreeType", function()
-		local saved = { glyphs = package.loaded["wowproof.glyphs"], proof = package.loaded["wowproof"], stderr = io.stderr }
-		local warnings = {}
-		package.loaded["wowproof.glyphs"], package.loaded["wowproof"] = nil, nil
-		package.preload["wowproof.glyphs"] = function() error("libfreetype.so.6: cannot open shared object file") end
-		io.stderr = { write = function(_, text) warnings[#warnings + 1] = text end }
-		local ok, first, second = pcall(function()
-			local Fresh = require("wowproof")
-			local scene = FakeScene.New()
-			return Fresh.New({ adapter = scene.adapter, backend = "quads" }).backend,
-				Fresh.New({ adapter = scene.adapter, backend = "quads" }).backend
-		end)
-		package.preload["wowproof.glyphs"] = nil
-		package.loaded["wowproof.glyphs"], package.loaded["wowproof"], io.stderr = saved.glyphs, saved.proof, saved.stderr
-		assert.is_true(ok, tostring(first))
-		assert.same({ "svg", "svg" }, { first, second })
-		assert.equals(1, #warnings)
-		assert.is_not_nil(warnings[1]:find("needs LuaJIT and FreeType", 1, true), warnings[1])
-		assert.is_not_nil(warnings[1]:find("libfreetype.so.6: cannot open", 1, true), warnings[1])
+	it("fails without LuaJIT or FreeType instead of falling back", function()
+		local noJit = NewError({}, { ffi = function() error("module 'ffi' not found") end, ["wowproof.glyphs"] = false })
+		assert.is_not_nil(noJit:find("Proof.New needs LuaJIT", 1, true), noJit)
+		local noFreeType = NewError({}, {
+			["wowproof.glyphs"] = function() error("libfreetype.so.6: cannot open shared object file") end,
+		})
+		assert.is_not_nil(noFreeType:find("Proof.New needs FreeType (libfreetype.so.6)", 1, true), noFreeType)
+		assert.is_not_nil(noFreeType:find("libfreetype.so.6: cannot open shared object file", 1, true), noFreeType)
 	end)
 
 	it("reads the __state widget model through the mock_state adapter", function()

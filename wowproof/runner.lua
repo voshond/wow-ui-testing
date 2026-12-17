@@ -31,7 +31,7 @@ function Runner.Run(options)
 				local region = scenario.build()
 				if options.prepare then options.prepare(region, scenario) end
 				local entry = proof:Snapshot(region, scenario.name, Merge(scenario.options, options.overrides))
-				print(string.format("  ok   %-40s %s", scenario.name, entry.png or entry.svg))
+				print(string.format("  ok   %-40s %s", scenario.name, entry.png))
 				if entry.tree then print(string.format("       tree %s", entry.tree)) end
 				if entry.gaps and #entry.gaps > 0 then
 					local calls = 0
