@@ -25,6 +25,7 @@ function Layout.New(adapter, screen, options)
 		measure = options and options.measure,
 		screen = { left = 0, top = 0, width = screen.width, height = screen.height },
 		rects = {},
+		drawn = {},
 		scales = {},
 		resolving = {},
 	}, Layout)
@@ -44,7 +45,9 @@ function Layout:Place(region, rect)
 	self.rects[region] = rect
 end
 
-function Layout:Rect(region)
+-- Where the anchors put a region, without what animations draw: the geometry
+-- the client reports (GetRect) and that other regions anchor to.
+function Layout:StaticRect(region)
 	if region == nil then return self.screen end
 	local cached = self.rects[region]
 	if cached ~= nil then return cached or nil end
@@ -53,6 +56,44 @@ function Layout:Rect(region)
 	local rect = self:Resolve(region)
 	self.resolving[region] = nil
 	self.rects[region] = rect or UNRESOLVED
+	return rect
+end
+
+-- One animation transform (adapter.Transform) of `node` applied to `rect`:
+-- scale around the origin point of the node's static rect, then translation,
+-- both in the node's units.
+function Layout:Transform(node, transform, rect)
+	local base = self:StaticRect(node)
+	if not base then return rect end
+	local scale = self:Scale(node)
+	local origin = transform.origin or { "CENTER", 0, 0 }
+	local fraction = FRACTIONS[origin[1]] or FRACTIONS.CENTER
+	local ox = base.left + fraction[1] * base.width + (origin[2] or 0) * scale
+	local oy = base.top + fraction[2] * base.height - (origin[3] or 0) * scale
+	local sx, sy = transform.scaleX or 1, transform.scaleY or 1
+	return {
+		left = ox + (rect.left - ox) * sx + (transform.x or 0) * scale,
+		top = oy + (rect.top - oy) * sy - (transform.y or 0) * scale,
+		width = rect.width * sx,
+		height = rect.height * sy,
+	}
+end
+
+-- Where a region draws: its static rect moved by the animations playing on
+-- it and on its parents, like the client's render transforms. Regions anchored
+-- to an animated region that is not their parent stay put.
+function Layout:Rect(region)
+	if region == nil then return self.screen end
+	local cached = self.drawn[region]
+	if cached ~= nil then return cached or nil end
+	local rect = self:StaticRect(region)
+	local node = rect and self.adapter.Transform and region
+	while node do
+		local transform = self.adapter.Transform(node)
+		if transform then rect = self:Transform(node, transform, rect) end
+		node = self.adapter.Parent(node)
+	end
+	self.drawn[region] = rect or UNRESOLVED
 	return rect
 end
 
@@ -121,9 +162,11 @@ end
 -- space (8 values, SetTexCoord corner order): the client shrinks the fill
 -- and crops its texture by the same fraction, so a bar at 35% shows the first
 -- 35% of the texture. A vertical bar with rotatesTexture runs the texture's
--- U axis from bottom to top.
-function Layout:FillRect(bar)
-	local rect = self:Rect(bar)
+-- U axis from bottom to top. static: from the bar's static rect, as the
+-- layout places the fill before animations move it.
+function Layout:FillRect(bar, static)
+	local rect
+	if static then rect = self:StaticRect(bar) else rect = self:Rect(bar) end
 	local info = rect and self.adapter.Bar(bar)
 	if not info then return nil end
 	local from, to = FillSpan(info)
@@ -148,7 +191,7 @@ end
 function Layout:Resolve(region)
 	local adapter = self.adapter
 	local bar = adapter.FillOf and adapter.FillOf(region)
-	if bar then return (self:FillRect(bar)) end
+	if bar then return (self:FillRect(bar, true)) end
 	local points = adapter.Points(region)
 	local parent = adapter.Parent(region)
 	if #points == 0 then
@@ -162,7 +205,7 @@ function Layout:Resolve(region)
 	local xs, ys = {}, {}
 	for _, point in ipairs(points) do
 		local relative = point.relativeTo or parent
-		local target = self:Rect(relative)
+		local target = self:StaticRect(relative)
 		if not target then return nil end
 		if point.all then
 			xs[#xs + 1] = { 0, target.left }
