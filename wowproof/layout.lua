@@ -35,7 +35,8 @@ function Layout:Scale(region)
 	local cached = self.scales[region]
 	if cached then return cached end
 	local scale = self.adapter.Scale(region) or 1
-	local parent = self.adapter.Parent(region)
+	local ignores = self.adapter.IgnoresParentScale and self.adapter.IgnoresParentScale(region)
+	local parent = not ignores and self.adapter.Parent(region)
 	if parent then scale = scale * self:Scale(parent) end
 	self.scales[region] = scale
 	return scale
@@ -222,10 +223,33 @@ function Layout:LineEnds(region)
 	return ends
 end
 
+-- Like the client, a slider's thumb sits at the value's share of the range,
+-- inside the slider: from the left of a horizontal slider, from the top of a
+-- vertical one, centred across. A thumb without a size is square across.
+function Layout:ThumbRect(slider, thumb)
+	local rect = self:StaticRect(slider)
+	local info = rect and self.adapter.Slider(slider)
+	if not info then return nil end
+	local scale = self:Scale(thumb)
+	local width, height = self.adapter.Size(thumb)
+	width, height = (width or 0) * scale, (height or 0) * scale
+	local vertical = info.orientation == "VERTICAL"
+	local across = vertical and rect.width or rect.height
+	if width == 0 then width = across end
+	if height == 0 then height = across end
+	local share = info.max > info.min and Clamp((info.value - info.min) / (info.max - info.min)) or 0
+	if vertical then
+		return { left = rect.left + (rect.width - width) / 2, top = rect.top + (rect.height - height) * share, width = width, height = height }
+	end
+	return { left = rect.left + (rect.width - width) * share, top = rect.top + (rect.height - height) / 2, width = width, height = height }
+end
+
 function Layout:Resolve(region)
 	local adapter = self.adapter
 	local bar = adapter.FillOf and adapter.FillOf(region)
 	if bar then return (self:FillRect(bar, true)) end
+	local slider = adapter.ThumbOf and adapter.ThumbOf(region)
+	if slider then return self:ThumbRect(slider, region) end
 	if adapter.Type(region) == "Line" then
 		-- A line's rect holds the line and its thickness.
 		local ends = self:LineEnds(region)

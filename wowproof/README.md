@@ -76,11 +76,29 @@ assets.fonts = { dirs = { "MyAddon/Fonts" }, source = gameFonts }
 ```
 
 `settle = function(layout, region)` (optional) runs after layout and before
-painting. It lets the host update state that depends on resolved sizes, such as
-backdrop texture coordinates that the real engine recomputes on
-`OnSizeChanged`. If the PNG write fails (ImageMagick on `quads`,
-`rsvg-convert` on `svg`), the snapshot raises an error instead of writing an
-empty PNG.
+painting, after the adapter's own `Settle`. It lets the host update state
+that depends on resolved sizes. If the PNG write fails (ImageMagick on
+`quads`, `rsvg-convert` on `svg`), the snapshot raises an error instead of
+writing an empty PNG.
+
+The mock adapter settles backdrops itself: like the client's
+`OnSizeChanged`, every `BackdropTemplate` frame sets its texture coordinates
+again for the size the layout gives it. A host that copied a
+`SettleBackdrops` hook (the `BackdropGeometry` proxy around
+`BackdropTemplateMixin.SetupTextureCoordinates`) drops it and the `settle`
+option. Leaving it in does no harm: it sets the same coordinates a second time.
+
+`display = { width, height }` (optional) is the physical screen in device
+pixels. Like the client, the screen is then 768 UI units high (and
+`width * 768 / height` wide), and the snapshot draws at `height / 768` device
+pixels per unit unless `scale` is set. Set the UI scale as the client does,
+with `UIParent:SetScale(uiScale)` in the scenario.
+
+Texture edges snap to device pixels at the snapshot scale, as in the client,
+so a one-unit border stays a sharp line of whole pixels at any UI scale. A
+region opts out like `SetSnapToPixelGrid(false)` (the adapter's
+`SnapsToPixelGrid`). The view starts on a device pixel. Lines and text
+don't snap.
 
 Snapshot options: `pad`, `scale`, `background`, `debug` (a red border
 around each drawn region and a green dot on each of its anchor points) and
@@ -109,11 +127,16 @@ the adapter's job.
 | `Size(r)`, `Scale(r)` | width, height; own scale |
 | `Shown(r)`, `Alpha(r)`, `IgnoresParentAlpha(r)` | own shown state; own alpha; boolean |
 | `Strata(r)`, `Level(r)`, `Layer(r)` | strata or nil (inherited); frame level; draw layer and sublevel |
-| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, rotation, rotationPoint, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` has 4 values or the 8 corner values of `SetTexCoord`, and set after `SetAtlas` they are file coordinates, as in the client; `rotation` is `SetRotation`'s radians and `rotationPoint` its `{ x, y }`, nil for the centre; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures and lines answer it too |
+| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, rotation, rotationPoint, wrapH, wrapV, tileH, tileV, sliceMode }` (`atlas` only while the texture shows it; `texCoords` has 4 values or the 8 corner values of `SetTexCoord`, and set after `SetAtlas` they are file coordinates, as in the client; `rotation` is `SetRotation`'s radians and `rotationPoint` its `{ x, y }`, nil for the centre; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`; `tileH` and `tileV` are `SetHorizTile` and `SetVertTile`, nil to follow the atlas; `sliceMode` is `STRETCHED` (nil) or `TILED`). Mask textures and lines answer it too |
 | `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, fillStyle, rotatesTexture, color }`: `value` is the one to draw now (a `SetTimerDuration` bar's for the host clock's time); `fillStyle` is `STANDARD` (nil), `STANDARD_NO_RANGE_FILL`, `REVERSE` or `CENTER`; `rotatesTexture` runs a vertical bar's texture bottom to top |
-| `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV, wordWrap, nonSpaceWrap, maxLines, spacing, shadow = { x, y, color } }` (`shadow` nil for none) |
+| `Text(r)` | nil, or for font strings and edit boxes `{ text, font, size, flags, color, justifyH, justifyV, wordWrap, nonSpaceWrap, maxLines, spacing, shadow = { x, y, color }, insets }` (`shadow` nil for none; `insets` `{ left, right, top, bottom }` for edit boxes only) |
 | `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect and texture crop from the bar value, over any texture coordinates of its own |
-| `ClipsChildren(r)` *(optional)* | whether the frame clips its children |
+| `ClipsChildren(r)` *(optional)* | whether the frame clips its children (a scroll frame always does in the mock adapter) |
+| `ThumbOf(r)`, `Slider(r)` *(optional)* | the slider whose thumb texture `r` is; nil, or for sliders `{ min, max, value, orientation }`. The layout puts the thumb at the value's share of the slider, from the left or from the top, centred across |
+| `Hovered(r)` *(optional)* | whether the mouse is over frame `r`; its `HIGHLIGHT` layer draws only then. Without it nothing is hovered |
+| `SnapsToPixelGrid(r)` *(optional)* | false for a texture that keeps fractional edges (`SetSnapToPixelGrid(false)`) |
+| `IgnoresParentScale(r)` *(optional)* | whether `r`'s scale ignores its parent's (`SetIgnoreParentScale`) |
+| `Settle(layout, root)` *(optional)* | runs before the host's `settle`: updates host state that depends on resolved sizes (the mock adapter's sets backdrop texture coordinates) |
 | `Key(r)` *(optional)* | the key that holds `r` on its parent (`Background`), to name unnamed regions in the tree and debug overlay |
 | `Gaps(r)` *(optional)* | the names of calls on `r` the host recorded but did not implement, one per call |
 | `Masks(r)` *(optional)* | the mask textures added to texture `r` (`AddMaskTexture`), in the order they were added; an empty list or nil for none |
@@ -135,13 +158,17 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
 - **Layout:** anchors (single point plus size, two-point stretch, all points), offsets, scale and clipping.
   The content is cropped to the snapshot region, everything it draws, and the screen.
 - **Paint order:** strata, then frame level, then draw layer, then sublevel, then creation order.
-  Effective alpha and visibility are honoured.
+  Effective alpha and visibility are honoured. The `HIGHLIGHT` layer draws only while its frame is hovered
+  (`Hovered`; `Mock.SetHovered` in a scenario).
 - **Textures:**
   - colour and gradient textures
   - Blizzard's white textures, drawn as solid colour
-  - resolved image files, tinted by vertex colour, including nine-slice and
+  - resolved image files, tinted by vertex colour, including nine-slice (margins in texels,
+    scaled with the region, the middles stretched or repeated in the `TILED` slice mode) and
     texture coordinates (crops, mirrors, rotations and tiling beyond 0–1, such as backdrop edges)
   - atlases, cropped to their sub-rectangle; later texture coordinates map into it
+  - tiling textures (`SetHorizTile`, `SetVertTile`, and atlases whose `tilesH` or `tilesV` is set
+    in the atlas table) repeat at one texel per unit of the region
   - `SetRotation`, on the quad backend: the shown texture coordinates turn
     counterclockwise around the rotation point (the centre by default), in
     texture space as in the client, so a non-square texture skews. Past what
@@ -174,6 +201,8 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   swipe texture, clipped to the frame. The edge is the edge texture on a frame-sized quad turned to the
   hand (the classic `Interface\Cooldown\edge` when its art is missing, else a thin gold line). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
   draws centred in the countdown font. A finished, cleared or zero-length cooldown draws nothing.
+- **Sliders and edit boxes:** a slider's thumb texture at its value, and an edit box's text inside
+  its text insets, left-justified, one line centred or a multi-line box from the top.
 - **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
 
 Rendering is deterministic: the same scene gives the same quad list (the same
