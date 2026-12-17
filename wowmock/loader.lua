@@ -86,8 +86,13 @@ local function LoadFile(path, addonName, ns)
 end
 Loader.LoadFile = LoadFile
 
+-- Addon file paths (Interface\AddOns\<addon>\...) resolve to the TOC's folder,
+-- so the text measurer finds fonts the addon ships.
+local ok, AddonFiles = pcall(require, "wowproof.sources.addon_files")
+
 function Loader.LoadToc(tocPath, addonName, ns)
 	ns = ns or {}
+	if ok then AddonFiles.Register(addonName, tocPath:match("^(.*)/[^/]+$") or ".") end
 	for _, file in ipairs(Loader.TocFiles(tocPath)) do LoadFile(file, addonName, ns) end
 	Mock.loadedAddons[addonName] = true
 	return ns

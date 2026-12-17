@@ -82,3 +82,43 @@ describe("wowproof wow-ui-textures source", function()
 		assert.is_nil(resolve(nil))
 	end)
 end)
+
+describe("wowproof addon file source", function()
+	local AddonFiles = require("wowproof.sources.addon_files")
+	local dir, roots, dirs
+
+	local function Write(path)
+		Raster.MakeDir(path:match("^(.*)/[^/]+$"))
+		Raster.Write(path, "ttf")
+	end
+
+	before_each(function()
+		dir = io.popen("mktemp -d"):read("*l")
+		roots, dirs = AddonFiles.roots, AddonFiles.dirs
+		AddonFiles.roots, AddonFiles.dirs = { dir }, {}
+		Write(dir .. "/Panel_Extra/Libs/Kit/Fonts/Body-Medium.ttf")
+		Write(dir .. "/elsewhere/Core/Fonts/Title.TTF")
+	end)
+
+	after_each(function()
+		AddonFiles.roots, AddonFiles.dirs = roots, dirs
+		os.execute("rm -rf " .. Raster.Quote(dir))
+	end)
+
+	it("finds a font an addon ships in its folder under a root, ignoring case", function()
+		local file = dir .. "/Panel_Extra/Libs/Kit/Fonts/Body-Medium.ttf"
+		assert.equals(file, AddonFiles.Resolve("Interface\\AddOns\\Panel_Extra\\Libs\\Kit\\Fonts\\Body-Medium.ttf"))
+		assert.equals(file, AddonFiles.Resolve("interface/addons/panel_extra/libs/kit/fonts/body-medium.TTF"))
+	end)
+
+	it("uses the folder a loader registered for the addon", function()
+		AddonFiles.Register("Core", dir .. "/elsewhere/Core")
+		assert.equals(dir .. "/elsewhere/Core/Fonts/Title.TTF", AddonFiles.Resolve("Interface\\AddOns\\Core\\Fonts\\Title.ttf"))
+	end)
+
+	it("answers nil for game paths, missing files and non-strings", function()
+		assert.is_nil(AddonFiles.Resolve("Fonts\\FRIZQT__.TTF"))
+		assert.is_nil(AddonFiles.Resolve("Interface\\AddOns\\Panel_Extra\\Fonts\\Missing.ttf"))
+		assert.is_nil(AddonFiles.Resolve(12))
+	end)
+end)

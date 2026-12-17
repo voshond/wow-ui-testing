@@ -5,6 +5,7 @@ local Raster = require("wowproof.raster")
 local Sheet = require("wowproof.sheet")
 local Tree = require("wowproof.tree")
 local GameFonts = require("wowproof.sources.game_fonts")
+local AddonFiles = require("wowproof.sources.addon_files")
 
 local Proof = {}
 Proof.__index = Proof
@@ -148,10 +149,11 @@ local function FontFiles(dirs)
 	return files
 end
 
--- The .ttf file for a font path: same file name in fonts.dirs, else the
--- client's own file through fonts.source (default: the game font source for
--- the pinned build), else the file whose name carries the family and weight
--- the host maps it to.
+-- The .ttf file for a font path: same file name in fonts.dirs, else the file
+-- an addon ships (Interface\AddOns\<addon>\..., wowproof.sources.addon_files),
+-- else the client's own file through fonts.source (default: the game font
+-- source for the pinned build), else the file whose name carries the family
+-- and weight the host maps it to.
 function Proof:FontFile(path)
 	local fonts = self.assets.fonts or {}
 	self.fontFiles = self.fontFiles or FontFiles(fonts.dirs)
@@ -159,6 +161,8 @@ function Proof:FontFile(path)
 	for _, file in ipairs(self.fontFiles) do
 		if base and file:match("([^/]+)$"):lower() == base:lower() then return file end
 	end
+	local shipped = AddonFiles.Resolve(path)
+	if shipped then return shipped end
 	local source = fonts.source or GameFonts.Default()
 	local real = source and source(path)
 	if real then return real end
