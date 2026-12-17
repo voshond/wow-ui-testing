@@ -41,7 +41,7 @@ luajit wowtest/cli.lua -j               all specs, one process per CPU
 luajit wowtest/cli.lua runner/          only spec/runner/
 luajit wowtest/cli.lua -t "full health" only tests whose name contains the text
 luajit wowtest/cli.lua --tag shields    only tests tagged #shields
-luajit wowtest/cli.lua --times          also time each spec file
+luajit wowtest/cli.lua --times          also time each spec file (and its peak memory with -j)
 ```
 
 A run that selects no tests fails. With `-j`, a spec file whose worker died
@@ -103,6 +103,9 @@ Mock.Advance(2.5)
 - `Mock.Install()` resets the client; `Mock.InstallUI()` adds client UI and a
   unit API that returns secrets (see [Game state](#game-state)). Extensions are kept by name: their `globals`
   are cleared on every install and their steps run before the API is enforced.
+  An install also removes the previous install's named widgets from `_G`, so
+  the garbage collector can free the previous client. A widget the spec still
+  holds in a local keeps its client alive until the spec drops it.
 - Every install loads Blizzard's own `Blizzard_SharedXMLBase` and
   `Blizzard_SharedXML` and their dependencies from the pinned wow-ui-source
   (`wowmock/blizzard.lua`): `Mixin`, pools, `CallbackRegistry`,
@@ -141,7 +144,10 @@ Mock.Advance(2.5)
   mock implemented after v0.1.8 (`EnableMouse`, `SetMultiLine`,
   `SetTextInsets`, `SetWordWrap`, `SetShadowOffset`, `SetHorizTile`, ...)
   keep state and still record their calls. Specs should read the getter
-  (`IsMouseEnabled`, `GetTextInsets`) where one exists.
+  (`IsMouseEnabled`, `GetTextInsets`) where one exists. A widget keeps its
+  calls in a compact log (`obj.__log`) until a spec reads `obj.__calls`. The
+  first read turns the log into the list of `{ method, args... }`, and later
+  calls append to that list.
 - `Mock.SetHovered(frame[, hovered])` puts the mouse over a frame (or takes it
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
