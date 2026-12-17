@@ -23,7 +23,8 @@ drops the sample unit, so only the units a scenario sets exist.
 The same unit can stand behind several tokens (SetTarget("party2"), the
 player as raid1): a change fires its unit events once per token.
 
-wowmock/world.lua adds the world and map setters (SetPosition, SetZone, ...).
+wowmock/world.lua adds the world and map setters (SetPosition, SetZone, ...),
+wowmock/items.lua bags, items, the trade window and friends (SetBags, OpenTrade, ...).
 ]]
 local State = {}
 
@@ -465,6 +466,8 @@ end
 function State.SetTarget(value) Assign("target", value); FireIdentity("target") end
 function State.SetFocus(value) Assign("focus", value); FireIdentity("focus") end
 function State.SetPet(value) Assign("pet", value); FireIdentity("pet") end
+-- The unit the player talks or trades with ("npc"); the client fires no event for it.
+function State.SetNpc(value) Assign("npc", value) end
 function State.SetBoss(index, value)
 	local unit = "boss" .. index
 	Assign(unit, value)
