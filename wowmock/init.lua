@@ -317,11 +317,15 @@ ObjectMT.__index = function(obj, key)
 	if type(key) ~= "string" then return nil end
 	if not Methods[key] then
 		-- Strict objects behave like real frames for unknown keys (nil), for code
-		-- that probes optional fields like frame.Health.
-		if rawget(obj, "__strict") then return nil end
+		-- that probes optional fields like frame.Health, and keep their
+		-- documented methods (Blizzard_Menu calls GetWindow on its owner).
+		if rawget(obj, "__strict") then
+			if not API.Method(rawget(obj, "__type"), key) then return nil end
 		-- Widget methods are PascalCase; lowercase keys are addon fields
 		-- (frame.anchor, a heal prediction calculator's values), nil until set.
-		if key:find("^%l") then return nil end
+		elseif key:find("^%l") then
+			return nil
+		end
 	end
 	-- Probes for methods other addons add (ElvUI's frame.StripTextures) or a
 	-- template's (frame.SetBackdrop) read nil, as in the client.
