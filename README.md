@@ -132,7 +132,11 @@ Mock.Advance(2.5)
   client, `GetRect` and anchors ignore animations, and children move and
   scale with their parent.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
-  `obj.__calls`; `wowproof.adapters.mock_state` renders them.
+  `obj.__calls`; `wowproof.adapters.mock_state` renders them. Setters the
+  mock implemented after v0.1.8 (`EnableMouse`, `SetMultiLine`,
+  `SetTextInsets`, `SetWordWrap`, `SetShadowOffset`, `SetHorizTile`, ...)
+  keep state and still record their calls. Specs should read the getter
+  (`IsMouseEnabled`, `GetTextInsets`) where one exists.
 - `Mock.SetHovered(frame[, hovered])` puts the mouse over a frame (or takes it
   away) and runs `OnEnter` or `OnLeave`. `IsMouseOver` reads it, and the proof
   draws the frame's `HIGHLIGHT` layer only while it is hovered or a button
