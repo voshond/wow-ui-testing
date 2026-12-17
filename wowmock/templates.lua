@@ -6,6 +6,10 @@ TooltipBackdropTemplate (Blizzard_SharedXML/SharedTooltipTemplates.xml): a
 NineSlice child laid out by NineSliceLayouts' TooltipDefaultLayout, with
 TooltipBackdropTemplateMixin's colour setters and its OnLoad colouring the
 centre TOOLTIP_DEFAULT_BACKGROUND_COLOR.
+
+CooldownFrameTemplate (Blizzard_FrameXMLUtil/Mainline/Cooldown.xml): its parent's
+size, a black swipe at 0.64 alpha and the action bar's edge texture. Unlike the
+client it starts shown, as the mock's cooldowns did before it.
 ]]
 local Mock = require("wowmock")
 
@@ -85,7 +89,14 @@ local function TooltipBackdrop(frame)
 	frame:SetScript("OnLoad", frame.TooltipBackdropOnLoad)
 end
 
+local function CooldownFrame(frame)
+	frame:SetAllPoints()
+	frame:SetSwipeColor(0, 0, 0, 0.64)
+	frame:SetEdgeTexture("Interface\\Cooldown\\UI-HUD-ActionBar-SecondaryCooldown")
+end
+
 return function()
 	_G.TooltipBackdropTemplateMixin = TooltipBackdropTemplateMixin
 	Mock.templates.TooltipBackdropTemplate = TooltipBackdrop
+	Mock.templates.CooldownFrameTemplate = CooldownFrame
 end

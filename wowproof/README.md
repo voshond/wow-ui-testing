@@ -121,6 +121,7 @@ the adapter's job.
 | `Line(r)` *(optional)* | nil, or for lines `{ startPoint, endPoint, thickness }`: each end `{ point, relativeTo, x, y }` (`relativeTo` nil for the parent) or nil while unset; `thickness` in the line's units, 1 by default |
 | `Transform(r)` *(optional)* | nil, or the animations playing on `r` as `{ x, y, scaleX, scaleY, origin, rotation, rotationOrigin }`: translation in `r`'s units, scale around `origin` (`{ point, x, y }`, the centre when nil), and `rotation` in radians (counterclockwise) around `rotationOrigin`. Translation and scale move the rects of `r` and its children; rotation turns the quad of `r` itself when it is a texture or line |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
+| `Cooldown(r)` *(optional)* | nil, or for `Cooldown` frames `{ start, duration, modRate, now, reverse, drawSwipe, drawEdge, swipeColor, swipeTexture, edgeTexture, edgeColor, edgeScale, hideCountdownNumbers, countdownFont }`: `start`, `duration` and `now` in seconds on the host clock (`now` the time the cooldown shows: the clock's, or the time it paused); `swipeColor` and `edgeColor` `{ r, g, b, a }` or nil; `swipeTexture` and `edgeTexture` file paths or nil; `countdownFont` `{ file, size, flags }` or nil for the default |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
 `wowproof.adapters.mock_state` covers mocks that keep widget state in
@@ -167,6 +168,12 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   `{ file, texCoords }`, or `{ path, texCoords }` for a local image used as is. The image covers the frame (centre-cropped to its aspect) at the frame's
   alpha times the model alpha, desaturated by the model's desaturation. Without art it's a dashed
   placeholder titled `model: <unit>`; a cleared model draws nothing.
+- **Cooldowns,** on the quad backend only: from the adapter's `Cooldown(r)`, the swipe darkens the
+  remaining share of the duration, clockwise from 12 o'clock behind the hand (the elapsed share with
+  `SetReverse`), in the swipe colour (`CooldownFrameTemplate`'s black at 0.64 by default) over its
+  swipe texture, clipped to the frame. The edge is the edge texture on a frame-sized quad turned to the
+  hand (the classic `Interface\Cooldown\edge` when its art is missing, else a thin gold line). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
+  draws centred in the countdown font. A finished, cleared or zero-length cooldown draws nothing.
 - **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).
 
 Rendering is deterministic: the same scene gives the same quad list (the same

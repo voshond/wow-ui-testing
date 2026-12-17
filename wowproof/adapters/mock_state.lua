@@ -16,6 +16,9 @@ return function(options)
 	local animationState = options.animationState or (type(loadedMock) == "table" and loadedMock.AnimationState)
 		or function() return nil end
 
+	-- The host clock's time in seconds, for cooldowns.
+	local now = options.now or function() return type(loadedMock) == "table" and loadedMock.time or 0 end
+
 	local function Plain(value)
 		if isSecret(value) then return reveal(value) end
 		return value
@@ -361,6 +364,32 @@ return function(options)
 				x = Plain(shadowOffset[1]) or 0, y = Plain(shadowOffset[2]) or 0,
 				color = Color(shadowColor) or { 0, 0, 0, 1 },
 			} or nil,
+		}
+	end
+
+	-- A cooldown at the clock's time, or the time it paused at. The swipe draws
+	-- unless SetDrawSwipe(false), the edge only after SetDrawEdge(true).
+	function adapter.Cooldown(region)
+		if adapter.Type(region) ~= "Cooldown" then return nil end
+		local state = State(region)
+		local cooldown = state.cooldown or {}
+		local fontObject = FontObject(state.countdownFont)
+		local font = fontObject and State(fontObject).font
+		return {
+			start = Plain(cooldown.start),
+			duration = Plain(cooldown.duration),
+			modRate = Plain(cooldown.modRate) or 1,
+			now = state.paused and state.pausedAt or now(),
+			reverse = Plain(state.reverse) == true,
+			drawSwipe = Plain(state.drawSwipe) ~= false,
+			drawEdge = Plain(state.drawEdge) == true,
+			swipeColor = Color(state.swipeColor),
+			swipeTexture = state.swipeTexture,
+			edgeTexture = state.edgeTexture,
+			edgeColor = Color(state.edgeColor),
+			edgeScale = Plain(state.edgeScale),
+			hideCountdownNumbers = Plain(state.hideCountdownNumbers) == true,
+			countdownFont = font and font[1] and { font[1], Plain(font[2]) or 12, font[3] } or nil,
 		}
 	end
 
