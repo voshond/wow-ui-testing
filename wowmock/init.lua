@@ -6,8 +6,9 @@ Widgets are plain tables that keep simple state and record calls. Methods
 without an explicit implementation are accepted and recorded, so code can call
 them, and tests can inspect obj.__calls (a list of { method, args... }). Every method call and documented
 global function is held to the client API snapshot (wowmock/api.lua):
-undocumented methods, rejected arguments, secrets where the client refuses
-them and protected calls in combat all raise errors.
+undocumented methods, rejected arguments and secrets where the client refuses
+them raise errors. Protected calls in combat are dropped like the client drops
+them (Mock.blockedCalls, ADDON_ACTION_BLOCKED).
 
 Secret(v) creates a fake secret value: a table without arithmetic or
 comparison metamethods, so doing maths or comparisons on it raises an error,
@@ -202,6 +203,46 @@ Mock.HELPERS = { GetAnchor = true, RunScript = true }
 -- Intrinsic types whose Lua mixins come without a named template.
 local INTRINSIC_MIXINS = { AuraContainer = true, EventFrame = true, DropdownButton = true }
 
+-- A frame is protected explicitly (a Secure template) or implicitly, as the
+-- parent of a protected frame (IsProtected: isProtected, isProtectedExplicitly).
+local function Protected(obj)
+	local s = obj.__state
+	if s.protected then return true end
+	for kid in pairs(s.kids or {}) do
+		if Protected(kid) then return true end
+	end
+	return false
+end
+Mock.IsProtected = Protected
+
+-- The addon to blame for a call: the innermost addon file (Loader.LoadToc)
+-- on the Lua stack from `level`, else the addon loaded last.
+local function BlamedAddon(level)
+	while true do
+		local info = debug.getinfo(level, "S")
+		if not info then break end
+		for _, addon in ipairs(Mock.addonDirs) do
+			if info.source:sub(1, #addon.dir + 2) == "@" .. addon.dir .. "/" then return addon.name end
+		end
+		level = level + 1
+	end
+	local last = Mock.addonDirs[#Mock.addonDirs]
+	return last and last.name or "UNKNOWN"
+end
+
+-- Like the client, a protected call from addon code on a protected frame in
+-- combat is dropped: logged in Mock.blockedCalls ({ addon, call, stack }) and
+-- ADDON_ACTION_BLOCKED fired. Mock.raiseBlockedCalls raises an error instead.
+local function BlockCall(self, objectType, key)
+	if Mock.raiseBlockedCalls then
+		error(string.format("%s:%s is protected and blocked in combat", objectType, key), 4)
+	end
+	local addon, call = BlamedAddon(4), (self.__state.name or objectType) .. ":" .. key .. "()"
+	Mock.blockedCalls[#Mock.blockedCalls + 1] = { addon = addon, call = call, stack = debug.traceback("", 4) }
+	Mock.FireEvent("ADDON_ACTION_BLOCKED", addon, call)
+end
+
+-- Raises for a call the client refuses; returns true for one it drops.
 local function CheckMethod(self, key, ...)
 	local objectType = rawget(self, "__type")
 	-- Native aura buttons deny tainted access while aura data is secret
@@ -212,8 +253,10 @@ local function CheckMethod(self, key, ...)
 	end
 	local def, modelled = API.Method(objectType, key)
 	if def then
-		if def.protected and untainted == 0 and self.__state.protected and InCombatLockdown() then
-			error(string.format("%s:%s is protected and blocked in combat", objectType, key), 3)
+		-- (Mock.Install sizes its first frames before it defines InCombatLockdown.)
+		if def.protected and untainted == 0 and InCombatLockdown and InCombatLockdown() and Protected(self) then
+			BlockCall(self, objectType, key)
+			return true
 		end
 		API.CheckArgs(objectType, key, def, Mock.IsSecret, untainted > 0, ...)
 	elseif modelled and not Mock.HELPERS[key] then
@@ -274,7 +317,7 @@ local function Wrapped(key)
 	local wrapper = wrappers[key]
 	if not wrapper then
 		wrapper = function(self, ...)
-			CheckMethod(self, key, ...)
+			if CheckMethod(self, key, ...) then return end
 			if callCounts or msPerCall then CountCall(self, key) end
 			local impl = Methods[key]
 			if impl and not STILL_RECORDED[key] then return impl(self, ...) end
@@ -729,7 +772,7 @@ function Methods:GetCenter()
 	local left, bottom, width, height = ScreenRect(self)
 	if left then return left + width / 2, bottom + height / 2 end
 end
-function Methods:IsProtected() return self.__state.protected == true end
+function Methods:IsProtected() return Protected(self), self.__state.protected == true end
 -- Secret and forbidden aspects (Enum.SecretAspect, Enum.ForbiddenAspect
 -- flags) are kept, not enforced. No mock object is explicitly forbidden.
 function Methods:AddSecretAspect(aspect)
@@ -2801,6 +2844,7 @@ function Mock.Install()
 	_G.AuraContainerSortDirection = { Normal = 0 }
 	InstallEnums()
 	Mock.loadedAddons, Mock.addonMemory, Mock.profilerMetrics, Mock.modules = {}, {}, {}, {}
+	Mock.addonDirs, Mock.blockedCalls, Mock.raiseBlockedCalls = {}, {}, false
 	Mock.profilerEnabled, Mock.memoryUpdates = false, 0
 	_G.UpdateAddOnMemoryUsage = function() Mock.memoryUpdates = Mock.memoryUpdates + 1 end
 	_G.GetAddOnMemoryUsage = function(name) return Mock.addonMemory[name] or 0 end
