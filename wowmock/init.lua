@@ -19,7 +19,9 @@ steps run at the end of Install / InstallUI, before the API is enforced.
 ]]
 local Mock = {}
 local API = require("wowmock.api")
+local State = require("wowmock.state")
 Mock.API = API
+Mock.State = State
 
 local SecretMT = { __tostring = function() return "<secret>" end }
 
@@ -1452,6 +1454,7 @@ local CLASSES = {
 	[8] = { "Mage", "MAGE", "3fc7eb" }, [9] = { "Warlock", "WARLOCK", "8788ee" },
 	[11] = { "Druid", "DRUID", "ff7c0a" },
 }
+Mock.CLASSES = CLASSES
 
 local function HexColor(hex)
 	local function Channel(index) return tonumber(hex:sub(index, index + 1), 16) / 255 end
@@ -1472,16 +1475,11 @@ local function InstallClientGlobals()
 	_G.IsLoggedIn = function() return Mock.loggedIn end
 	Mock.playerGuid = "Player-1-00000001"
 	Mock.guids = { player = Mock.playerGuid }
-	_G.UnitGUID = function(unit) return Mock.guids[unit] end
 	_G.GetPlayerInfoByGUID = function(guid)
 		if guid ~= Mock.playerGuid then return nil end
 		local className, classFile = UnitClass("player")
 		local race, raceFile = UnitRace("player")
 		return className, classFile, race, raceFile, 2, (UnitName("player")), GetRealmName()
-	end
-	_G.UnitClassBase = function(unit)
-		local _, classFile, classID = UnitClass(unit)
-		return classFile, classID
 	end
 	_G.C_CreatureInfo = {
 		GetClassInfo = function(classID)
@@ -1499,7 +1497,6 @@ local function InstallClientGlobals()
 		LOCALIZED_CLASS_NAMES_FEMALE[class[2]] = class[1]
 	end
 	Mock.level, Mock.money, Mock.zone, Mock.subZone = 60, 0, "Stormwind City", ""
-	_G.UnitLevel = function() return Mock.level end
 	-- Mock.xp / Mock.xpMax, Mock.resting and Mock.inPetBattle drive the
 	-- experience and pet battle answers (Titan's XP and bar setup reads them).
 	Mock.xp, Mock.xpMax, Mock.resting, Mock.inPetBattle = 1200, 5000, false, false
@@ -1566,10 +1563,9 @@ function Mock.Install()
 		Mock.timers[#Mock.timers + 1] = { seconds = seconds, callback = callback }
 	end }
 	_G.UnitAttackSpeed = function() return Secret(2.6), Secret(1.8), Secret(2.8) end
-	-- No cast in progress; InstallUI casts a sample spell.
-	_G.UnitCastingInfo = function() return nil end
-	_G.UnitChannelInfo = function() return nil end
 	Mock.aurasSecret = false
+	-- A spec's own role for every unit; the default reads the state.
+	Mock.assignedRole = State.ROLE_FROM_STATE
 
 	_G.LibStub = nil
 	-- Frame templates by name (XML virtual frames, or a host's Lua builders):
@@ -1642,10 +1638,6 @@ function Mock.Install()
 	_G.GetRealmName = function() return "TestRealm" end
 	_G.GetCurrentRegion = function() return 3 end
 	_G.GetCurrentRegionName = function() return "EU" end
-	_G.UnitName = function() return "Tester", "TestRealm" end
-	_G.UnitNameUnmodified = _G.UnitName
-	_G.UnitClass = function() return "Warrior", "WARRIOR", 1 end
-	_G.UnitRace = function() return "Human", "Human" end
 	_G.UnitFactionGroup = function() return "Alliance", "Alliance" end
 	_G.UnitEffectiveLevel = function() return 30 end
 	_G.UnitQuestTrivialLevelRange = function() return 8 end
@@ -1760,11 +1752,8 @@ function Mock.Install()
 	_G.IsInRaid = function() return Mock.inRaid == true end
 	_G.IsInGroup = function() return Mock.inParty == true or Mock.inRaid == true end
 	_G.GetNumGroupMembers = function() return Mock.groupSize or 0 end
-	-- Members fill subgroups in order unless Mock.raidSubgroups[index] moves them.
-	_G.GetRaidRosterInfo = function(index)
-		if not Mock.inRaid or index > Mock.groupSize then return nil end
-		return "Raider" .. index, 0, Mock.raidSubgroups[index] or math.ceil(index / 5)
-	end
+	-- Members fill subgroups in order unless Mock.raidSubgroups[index] moves
+	-- them (wowmock/state.lua's GetRaidRosterInfo).
 	Mock.inRaid, Mock.inParty, Mock.groupSize, Mock.raidSubgroups = false, false, 0, {}
 	_G.Clique, _G.ClickCastFrames = nil, nil
 	_G.RegisterAttributeDriver = function(frame, name, condition)
@@ -2146,6 +2135,8 @@ function Mock.Install()
 	end
 	_G.C_CVar = { SetCVar = function() return true end }
 	InstallClientGlobals()
+	-- Units, auras, casts and the group (wowmock/state.lua), plain.
+	State.Install(Mock, State.PLAIN_SAMPLE, false)
 	require("wowmock.templates")()
 	RunExtensions("install")
 	Mock.EnforceAPI()
@@ -2209,28 +2200,10 @@ function Mock.InstallUI()
 			return Mock.pvpInfo[unit] or { pvpIconAtlas = "" }
 		end),
 	}
-	_G.UnitExists = function() return true end
-	-- Mock.guids[unit]; Mock.Secret(...) as in identity-restricted content.
+	-- Mock.guids[unit] overrides the state's GUIDs, as given.
 	Mock.guids = {}
-	_G.UnitGUID = function(unit) return Mock.guids[unit] end
-	Mock.assignedRole = Secret(Enum.LFGRole.Tank)
-	_G.UnitGroupRolesAssignedEnum = function() return Mock.assignedRole end
-	_G.UnitIsPlayer = function() return true end
-	_G.UnitIsConnected = function() return true end
-	_G.UnitIsDead = function(unit) return Mock.dead[unit] or false end
-	_G.UnitIsGhost = function(unit) return Mock.ghosts[unit] or false end
-	_G.UnitIsDeadOrGhost = function(unit) return Mock.dead[unit] or Mock.ghosts[unit] or false end
 	_G.UnitHasIncomingResurrection = function(unit) return Mock.incomingResurrections[unit] or false end
 	_G.UnitIsTapDenied = function() return false end
-	_G.UnitReaction = function() return 2 end
-	_G.UnitClassification = function() return "elite" end
-	_G.UnitCreatureType = function() return Secret("Beast") end
-	_G.UnitName = function() return Secret("name"), Secret("realm") end
-	_G.UnitNameUnmodified = _G.UnitName
-	_G.UnitClass = function() return Secret("Warrior"), Secret("WARRIOR"), Secret(1) end
-	_G.UnitRace = function() return Secret("Human"), Secret("Human") end
-	_G.UnitLevel = function() return 30 end
-	_G.UnitCanAttack = function(_, unit) return Mock.attackable[unit] or false end
 	-- Not on any threat list unless a spec says otherwise.
 	_G.UnitThreatSituation = function() return nil end
 	_G.UnitDetailedThreatSituation = function() end
@@ -2239,12 +2212,6 @@ function Mock.InstallUI()
 			return Mock.difficulties[unit] or Enum.RelativeContentDifficulty.Fair
 		end,
 	}
-	_G.UnitHealth = function() return Secret(500) end
-	_G.UnitHealthMax = function() return Secret(1000) end
-	_G.UnitHealthMissing = function() return Secret(500) end
-	_G.UnitGetIncomingHeals = function() return Secret(50) end
-	_G.UnitGetTotalAbsorbs = function() return Secret(100) end
-	_G.UnitGetTotalHealAbsorbs = function() return Secret(0) end
 	-- Minimal engine-side calculation for live previews: secret, non-nil
 	-- results filled by UnitGetDetailedHealPrediction.
 	_G.CreateUnitHealPredictionCalculator = function()
@@ -2283,32 +2250,12 @@ function Mock.InstallUI()
 		calculator.absorb = UnitGetTotalAbsorbs(unit).secretValue
 		calculator.healAbsorb = UnitGetTotalHealAbsorbs(unit).secretValue
 	end
-	local function Percent(_, _, _, curve)
-		if curve and curve.isColor then
-			return NewColor(Secret(1), Secret(1), Secret(1), Secret(1))
-		end
-		return Secret(50)
-	end
-	_G.UnitHealthPercent = function(unit, usePredicted, curve) return Percent(unit, nil, nil, curve) end
-	_G.UnitPowerPercent = Percent
-	_G.UnitPowerType = function() return 0, "MANA" end
-	_G.UnitPower = function() return Secret(300) end
-	_G.UnitPowerMax = function() return Secret(600) end
 	-- Combo points the player has on the target (Mock.comboPoints), secret
 	-- like other power values.
 	Mock.comboPoints = 0
 	_G.GetComboPoints = function() return Secret(Mock.comboPoints) end
-	_G.UnitPowerMissing = function() return Secret(300) end
-	_G.UnitCastingInfo = function()
-		return Secret("Fireball"), Secret("Fireball"), Secret(135812), Secret(0), Secret(3000), Secret(false), Secret(1),
-			Secret(true)
-	end
-	_G.UnitChannelInfo = function()
-		return Secret("Drain Life"), Secret("Drain Life"), Secret(136169), Secret(0), Secret(5000), Secret(false),
-			Secret(true)
-	end
-	_G.UnitCastingDuration = function() return C_DurationUtil.CreateDuration() end
-	_G.UnitChannelDuration = function() return C_DurationUtil.CreateDuration() end
+	-- The restricted client's units: a secret sample unit (wowmock/state.lua).
+	State.Install(Mock, State.RESTRICTED_SAMPLE, true)
 	RunExtensions("installUI")
 	Mock.EnforceAPI()
 end
