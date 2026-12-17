@@ -263,11 +263,56 @@ local function MapCoords(base, coords)
 end
 Paint.MapCoords = MapCoords
 
-local function NeedsAffine(coords)
-	if not coords or #coords < 4 then return false end
-	for _, value in ipairs(coords) do
+-- SetRotation: the shown coordinates turned counterclockwise by `radians`
+-- around `point` ({ x, y } fractions of what they show, the centre when nil).
+local function RotateCoords(coords, radians, point)
+	local cos, sin = math.cos(radians), math.sin(radians)
+	local px, py = point and point.x or 0.5, point and point.y or 0.5
+	local turned = {}
+	for index, corner in ipairs({ { 0, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 } }) do
+		local dx, dy = corner[1] - px, corner[2] - py
+		turned[index * 2 - 1] = px + dx * cos - dy * sin
+		turned[index * 2] = py + dx * sin + dy * cos
+	end
+	return MapCoords(coords, turned)
+end
+Paint.RotateCoords = RotateCoords
+
+-- Whether a texture repeats past its edges (SetTexture's REPEAT wrap mode).
+local function Repeats(texture)
+	local function Repeat(wrap) return wrap == true or (type(wrap) == "string" and wrap:upper() == "REPEAT") end
+	return Repeat(texture.wrapH) or Repeat(texture.wrapV)
+end
+
+-- Whether texture coordinates reach past 0-1.
+local function Tiles(coords)
+	for _, value in ipairs(coords or {}) do
 		if value < 0 or value > 1 then return true end
 	end
+	return false
+end
+
+-- A line's quad corners (upper left, lower left, upper right, lower right):
+-- U runs from its start to its end, V across its thickness.
+local function LineCorners(ends)
+	local dx, dy = ends[3] - ends[1], ends[4] - ends[2]
+	local length = math.sqrt(dx * dx + dy * dy)
+	if length <= 0 or ends.thickness <= 0 then return nil end
+	local nx, ny = dy / length * ends.thickness / 2, -dx / length * ends.thickness / 2
+	return { ends[1] + nx, ends[2] + ny, ends[1] - nx, ends[2] - ny, ends[3] + nx, ends[4] + ny, ends[3] - nx, ends[4] - ny }
+end
+Paint.LineCorners = LineCorners
+
+-- Corner colours (upper left, lower left, upper right, lower right) of a
+-- gradient: like SetGradient, horizontal runs left to right, vertical bottom to top.
+local function GradientCorners(from, to, vertical)
+	return vertical and { to, from, to, from } or { from, from, to, to }
+end
+Paint.GradientCorners = GradientCorners
+
+local function NeedsAffine(coords)
+	if not coords or #coords < 4 then return false end
+	if Tiles(coords) then return true end
 	local upperLeft, lowerLeft, upperRight = Corners(coords)
 	return upperLeft[2] ~= upperRight[2] or upperLeft[1] ~= lowerLeft[1]
 		or upperRight[1] < upperLeft[1] or lowerLeft[2] < upperLeft[2]
@@ -334,6 +379,12 @@ end
 function Context:DrawTexture(region, rect, alpha)
 	local texture = self.adapter.Texture(region)
 	if not texture then return end
+	local corners
+	if self.adapter.Type(region) == "Line" then
+		local ends = self.layout:LineEnds(region)
+		corners = ends and LineCorners(ends)
+		if not corners then return end
+	end
 	-- Like the client, an empty file path draws nothing (Titan's bar backdrop).
 	local empty = texture.file == ""
 	local bar = self.adapter.FillOf and self.adapter.FillOf(region)
@@ -347,7 +398,7 @@ function Context:DrawTexture(region, rect, alpha)
 		texture = copy
 	end
 	local masked = self:PushMasks(region)
-	self:PaintTexture(texture, rect, alpha)
+	self:PaintTexture(texture, rect, alpha, corners)
 	if masked then self:PopMasks() end
 end
 
@@ -388,6 +439,20 @@ end
 
 function Context:FillRect(rect, color, alpha, blend)
 	self:Emit(string.format('<rect %s %s%s/>', RectAttributes(rect), Fill(color, alpha), BlendStyle(blend)))
+end
+
+-- A quad with corners (8 values: upper left, lower left, upper right, lower
+-- right) in corner colours. The SVG backend fills it with the first colour.
+function Context:FillQuad(corners, colors, alpha, blend)
+	local points = {}
+	for _, index in ipairs({ 1, 5, 7, 3 }) do points[#points + 1] = Number(corners[index]) .. "," .. Number(corners[index + 1]) end
+	self:Emit(string.format('<polygon points="%s" %s%s/>', table.concat(points, " "), Fill(colors[1], alpha), BlendStyle(blend)))
+end
+
+-- An image mapped onto a quad's corners. The SVG backend draws its outline
+-- in the placeholder colour; clamp (else it repeats) is for the quad backend.
+function Context:DrawImageQuad(image, corners, coords, clamp)
+	self:FillQuad(corners, { PLACEHOLDER_COLOR }, 1)
 end
 
 function Context:FillGradient(rect, from, to, vertical, alpha, blend)
@@ -446,9 +511,19 @@ local function Grey(color, amount)
 end
 Paint.Grey = Grey
 
+-- A solid colour over the rect, or over the quad corners when given.
+function Context:FillShape(rect, corners, color, alpha, blend)
+	if corners then
+		self:FillQuad(corners, { color, color, color, color }, alpha, blend)
+	else
+		self:FillRect(rect, color, alpha, blend)
+	end
+end
+
+-- Paints a texture over its rect, or over quad corners (a line's) when given.
 -- A backend that sets tintsGradients multiplies a file texture by its
 -- gradient, like the client; the others fill the gradient in its place.
-function Context:PaintTexture(texture, rect, alpha)
+function Context:PaintTexture(texture, rect, alpha, corners)
 	local blend = texture.blend
 	local desaturation = Clamp(texture.desaturation or 0)
 	local gradient = texture.gradient
@@ -458,25 +533,36 @@ function Context:PaintTexture(texture, rect, alpha)
 	if not solid and (not gradient or self.tintsGradients) then image, coords = self:TextureImage(texture) end
 	if gradient and not image then
 		local base = solid or { 1, 1, 1, 1 }
-		self:FillGradient(rect, Grey(Multiply(base, gradient.from), desaturation),
-			Grey(Multiply(base, gradient.to), desaturation), vertical, alpha, blend)
+		local from = Grey(Multiply(base, gradient.from), desaturation)
+		local to = Grey(Multiply(base, gradient.to), desaturation)
+		if corners then
+			self:FillQuad(corners, GradientCorners(from, to, vertical), alpha, blend)
+		else
+			self:FillGradient(rect, from, to, vertical, alpha, blend)
+		end
 		return
 	end
 	if solid then
-		self:FillRect(rect, Grey(Multiply(solid, texture.vertexColor), desaturation), alpha, blend)
+		self:FillShape(rect, corners, Grey(Multiply(solid, texture.vertexColor), desaturation), alpha, blend)
 		return
 	end
 	if image and texture.fillCoords then coords = MapCoords(coords, texture.fillCoords) end
 	if image then
+		local rotated = texture.rotation and texture.rotation ~= 0
+		if rotated then coords = RotateCoords(coords, texture.rotation, texture.rotationPoint) end
 		self:BeginGroup({
 			alpha = alpha, tint = texture.vertexColor, blend = blend,
 			desaturation = desaturation > 0 and desaturation or nil,
 			gradient = gradient and { from = gradient.from, to = gradient.to, vertical = vertical, rect = rect },
 		})
-		if texture.slice and image.width then
+		if corners then
+			if image.width then self:DrawImageQuad(image, corners, coords, not Repeats(texture)) end
+		elseif texture.slice and image.width then
 			self:DrawNineSlice(image, texture.slice, rect)
-		elseif NeedsAffine(coords) and image.width then
-			self:DrawImageAffine(image, rect, coords)
+		elseif (rotated or NeedsAffine(coords)) and image.width then
+			-- Coordinates past 0-1 tile (backdrop edges); a rotated texture
+			-- stretches its edge texels past what it shows, unless it repeats.
+			self:DrawImageAffine(image, rect, coords, not Repeats(texture) and (rotated or not Tiles(coords)))
 		else
 			self:DrawImagePiece(image, rect, SourceRect(coords, image.width or 1, image.height or 1))
 		end
@@ -484,10 +570,16 @@ function Context:PaintTexture(texture, rect, alpha)
 		return
 	end
 	if texture.vertexColor and texture.file then
-		self:FillRect(rect, Grey(texture.vertexColor, desaturation), alpha, blend)
+		self:FillShape(rect, corners, Grey(texture.vertexColor, desaturation), alpha, blend)
 		return
 	end
-	if texture.file or texture.atlas then self:DrawPlaceholder(rect, alpha, texture.file or texture.atlas) end
+	if texture.file or texture.atlas then
+		if corners then
+			self:FillQuad(corners, { PLACEHOLDER_COLOR }, alpha)
+		else
+			self:DrawPlaceholder(rect, alpha, texture.file or texture.atlas)
+		end
+	end
 end
 
 function Context:DrawPlaceholder(rect, alpha, title)
@@ -760,7 +852,7 @@ function Paint.Render(options)
 		local clipped = entry.clip and not Contains(entry.clip, entry.rect)
 		if clipped then context:PushClip(entry.clip) end
 		local kind = adapter.Type(entry.region)
-		if kind == "Texture" then
+		if kind == "Texture" or kind == "Line" then
 			context:DrawTexture(entry.region, entry.rect, entry.alpha)
 		elseif kind == "FontString" then
 			context:DrawText(entry.region, entry.rect, entry.alpha)

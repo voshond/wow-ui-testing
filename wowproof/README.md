@@ -100,7 +100,7 @@ the adapter's job.
 | `Size(r)`, `Scale(r)` | width, height; own scale |
 | `Shown(r)`, `Alpha(r)`, `IgnoresParentAlpha(r)` | own shown state; own alpha; boolean |
 | `Strata(r)`, `Level(r)`, `Layer(r)` | strata or nil (inherited); frame level; draw layer and sublevel |
-| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` set after `SetAtlas` are file coordinates, as in the client; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures answer it too |
+| `Texture(r)` | `{ color, vertexColor, file, atlas, gradient = { orientation, from, to }, blend, desaturated, desaturation, slice, texCoords, rotation, rotationPoint, wrapH, wrapV }` (`atlas` only while the texture shows it; `texCoords` has 4 values or the 8 corner values of `SetTexCoord`, and set after `SetAtlas` they are file coordinates, as in the client; `rotation` is `SetRotation`'s radians and `rotationPoint` its `{ x, y }`, nil for the centre; `wrapH` and `wrapV` are `SetTexture`'s wrap modes, nil for `CLAMP`). Mask textures and lines answer it too |
 | `Bar(r)` | nil, or for status bars `{ min, max, value, orientation, reverse, fillStyle, rotatesTexture, color }`: `value` is the one to draw now (a `SetTimerDuration` bar's for the host clock's time); `fillStyle` is `STANDARD` (nil), `STANDARD_NO_RANGE_FILL`, `REVERSE` or `CENTER`; `rotatesTexture` runs a vertical bar's texture bottom to top |
 | `Text(r)` | nil, or for font strings `{ text, font, size, flags, color, justifyH, justifyV, wordWrap, nonSpaceWrap, maxLines, spacing, shadow = { x, y, color } }` (`shadow` nil for none) |
 | `FillOf(r)` *(optional)* | the status bar whose fill texture `r` is; the fill then gets its rect and texture crop from the bar value, over any texture coordinates of its own |
@@ -109,6 +109,7 @@ the adapter's job.
 | `Gaps(r)` *(optional)* | the names of calls on `r` the host recorded but did not implement, one per call |
 | `Masks(r)` *(optional)* | the mask textures added to texture `r` (`AddMaskTexture`), in the order they were added; an empty list or nil for none |
 | `NamedColor(name)` *(optional)* | `{ r, g, b, a }` for a `\|cnNAME:` colour code, or nil to keep the current colour |
+| `Line(r)` *(optional)* | nil, or for lines `{ startPoint, endPoint, thickness }`: each end `{ point, relativeTo, x, y }` (`relativeTo` nil for the parent) or nil while unset; `thickness` in the line's units, 1 by default |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
@@ -130,6 +131,11 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   - resolved image files, tinted by vertex colour, including nine-slice and
     texture coordinates (crops, mirrors, rotations and tiling beyond 0–1, such as backdrop edges)
   - atlases, cropped to their sub-rectangle; later texture coordinates map into it
+  - `SetRotation`, on the quad backend: the shown texture coordinates turn
+    counterclockwise around the rotation point (the centre by default), in
+    texture space as in the client, so a non-square texture skews. Past what
+    it shows, a rotated texture stretches its edge texels, unless it repeats.
+    The SVG backend tiles it instead
   - anything else as a dashed placeholder titled with its path or atlas name
   - masks, on the quad backend only: each mask multiplies the texture's alpha by its own
     image's alpha over the mask's rect. A mask whose image can't be loaded falls back to
@@ -141,6 +147,11 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
     elsewhere, and `DISABLE` draws opaque. A desaturated texture greys by luma
     (0.299, 0.587, 0.114) at its `desaturation`. A gradient multiplies the texture by
     its corner colours; the SVG backend fills the gradient in place of a file texture
+- **Lines:** a quad from the start point to the end point, `SetThickness` across, with
+  U running from start to end. It draws like a texture (colour, gradient, image, vertex
+  colour, masks). A line without both ends or with no thickness draws nothing. Ends are
+  butt ends, so a path of lines shows notches at its joints, as in the client. The SVG
+  backend fills it with one colour, and with the placeholder colour for an image
 - **Models:** `PlayerModel` and the other model frames through `assets.models(info)`, which gets
   the adapter's `Model(r)` and returns a texture path (resolved through `assets.textures`),
   `{ file, texCoords }`, or `{ path, texCoords }` for a local image used as is. The image covers the frame (centre-cropped to its aspect) at the frame's

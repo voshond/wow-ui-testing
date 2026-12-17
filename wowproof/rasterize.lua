@@ -2,7 +2,9 @@
 -- sRGB like the client: BLEND is source over, ADD adds, MOD multiplies,
 -- ALPHAKEY draws opaque where alpha passes its threshold and DISABLE draws
 -- opaque everywhere. A quad's masks multiply its alpha per pixel, and its
--- desaturation greys its colour by luma before it blends.
+-- desaturation greys its colour by luma before it blends. Axis-aligned quads cover pixels
+-- exactly; other convex quads and triangles cover them by their edges'
+-- distance to the pixel centre.
 local ffi = require("ffi")
 local Raster = require("wowproof.raster")
 
@@ -150,46 +152,77 @@ local function MaskAlpha(mask, px, py)
 	return mask.alpha
 end
 
-local function Paint(canvas, quad, view, scale)
-	local W, H, pixels = canvas.width, canvas.height, canvas.pixels
-	local pos = quad.pos
-	local function X(value) return (value - view.left) * scale end
-	local function Y(value) return (value - view.top) * scale end
-	-- Quads from paint are axis-aligned rectangles: UL and LR span them.
-	local x0, y0, x1, y1 = X(pos[1]), Y(pos[2]), X(pos[7]), Y(pos[8])
-	local image = quad.image
+local function Lerp3(values, w1, w2, w3, index)
+	return values[1][index] * w1 + values[2][index] * w2 + values[3][index] * w3
+end
+
+-- Shading: a quad's colour at a pixel (alpha already times its masks)
+-- through its desaturation, blend mode and the pixel's coverage onto the canvas.
+local function Shade(pixels, offset, quad, r, g, b, a, coverage)
+	local desaturation = quad.desaturation or 0
+	if desaturation > 0 then
+		local gray = r * 0.299 + g * 0.587 + b * 0.114
+		r, g, b = r + (gray - r) * desaturation, g + (gray - g) * desaturation, b + (gray - b) * desaturation
+	end
+	local blend = quad.blend or "BLEND"
+	if blend == "ALPHAKEY" then
+		a = a > ALPHAKEY_THRESHOLD and 1 or 0
+	elseif blend == "DISABLE" then
+		a = 1
+	end
+	a = a * coverage
+	if a <= 0 then return end
+	if blend == "ADD" then
+		pixels[offset] = min(1, pixels[offset] + r * a)
+		pixels[offset + 1] = min(1, pixels[offset + 1] + g * a)
+		pixels[offset + 2] = min(1, pixels[offset + 2] + b * a)
+	elseif blend == "MOD" then
+		pixels[offset] = pixels[offset] * (1 - a + r * a)
+		pixels[offset + 1] = pixels[offset + 1] * (1 - a + g * a)
+		pixels[offset + 2] = pixels[offset + 2] * (1 - a + b * a)
+	else
+		pixels[offset] = pixels[offset] * (1 - a) + r * a
+		pixels[offset + 1] = pixels[offset + 1] * (1 - a) + g * a
+		pixels[offset + 2] = pixels[offset + 2] * (1 - a) + b * a
+	end
+end
+
+-- The vertex colour times the texture at (u, v).
+local function Fragment(image, wrap, u, v, cr, cg, cb, ca)
+	if not image then return cr, cg, cb, ca end
+	local tr, tg, tb, ta = Sample(image, u, v, wrap)
+	return tr * cr, tg * cg, tb * cb, ta * ca
+end
+
+-- Coverage, masks and shading of one pixel.
+local function Plot(job, px, py, coverage, r, g, b, a)
+	if job.masks then
+		for _, mask in ipairs(job.masks) do
+			if a <= 0 then break end
+			a = a * MaskAlpha(mask, px, py)
+		end
+	end
+	Shade(job.pixels, (py * job.width + px) * 3, job.quad, r, g, b, a, coverage)
+end
+
+-- Axis-aligned quads (and glyphs): exact pixel overlap, s and t linear.
+local function PaintRect(job, x0, y0, x1, y1)
+	local quad, image = job.quad, job.image
 	local glyph = quad.glyph
 	if glyph then
 		x0, y0 = floor(x0 + 0.5), floor(y0 + 0.5)
 		x1, y1 = x0 + image.width, y0 + image.height
-	elseif type(image) == "string" then
-		image = Image(image)
-		if not image then return end
 	end
-	local cx0, cy0, cx1, cy1 = x0, y0, x1, y1
-	local clip = quad.clip
-	if clip then
-		cx0, cy0 = max(cx0, X(clip.left)), max(cy0, Y(clip.top))
-		cx1, cy1 = min(cx1, X(clip.left + clip.width)), min(cy1, Y(clip.top + clip.height))
-	end
-	local masks = quad.masks and PixelMasks(quad.masks, X, Y, scale)
-	for _, mask in ipairs(masks or {}) do
-		if mask.hidesH then cx0, cx1 = max(cx0, mask.x0), min(cx1, mask.x0 + mask.width) end
-		if mask.hidesV then cy0, cy1 = max(cy0, mask.y0), min(cy1, mask.y0 + mask.height) end
-	end
+	local cx0, cy0 = max(job.x0, x0), max(job.y0, y0)
+	local cx1, cy1 = min(job.x1, x1), min(job.y1, y1)
 	if cx1 <= cx0 or cy1 <= cy0 then return end
 	local width, height = x1 - x0, y1 - y0
-	local uv, colors = quad.uv, quad.colors
-	local uvCorners = UVCorners(uv)
+	local colors, uvCorners = quad.colors, UVCorners(quad.uv)
 	local flat = colors[1] == colors[2] and colors[1] == colors[3] and colors[1] == colors[4]
-	local blend = quad.blend or "BLEND"
-	local desaturation = quad.desaturation or 0
-	local wrap = quad.wrap
-	for py = max(0, floor(cy0)), min(H - 1, floor(cy1 - 1e-9)) do
+	for py = max(0, floor(cy0)), min(job.height - 1, floor(cy1 - 1e-9)) do
 		local coverY = Overlap(cy0, cy1, py)
 		local t = (py + 0.5 - y0) / height
-		for px = max(0, floor(cx0)), min(W - 1, floor(cx1 - 1e-9)) do
-			local coverage = coverY * Overlap(cx0, cx1, px)
+		for px = max(0, floor(cx0)), min(job.width - 1, floor(cx1 - 1e-9)) do
 			local s = (px + 0.5 - x0) / width
 			local cr, cg, cb, ca
 			if flat then
@@ -198,48 +231,170 @@ local function Paint(canvas, quad, view, scale)
 			else
 				cr, cg, cb, ca = Lerp4(colors, s, t, 1), Lerp4(colors, s, t, 2), Lerp4(colors, s, t, 3), Lerp4(colors, s, t, 4)
 			end
-			local r, g, b, a = cr, cg, cb, ca
+			local r, g, b, a
 			if glyph then
-				a = ca * image.alpha[(py - y0) * image.width + (px - x0)] / 255
-			elseif image then
-				local u, v = Lerp4(uvCorners, s, t, 1), Lerp4(uvCorners, s, t, 2)
-				local tr, tg, tb, ta = Sample(image, u, v, wrap)
-				r, g, b, a = tr * cr, tg * cg, tb * cb, ta * ca
+				r, g, b, a = cr, cg, cb, ca * image.alpha[(py - y0) * image.width + (px - x0)] / 255
+			else
+				r, g, b, a = Fragment(image, quad.wrap, Lerp4(uvCorners, s, t, 1), Lerp4(uvCorners, s, t, 2), cr, cg, cb, ca)
 			end
-			if desaturation > 0 then
-				local gray = r * 0.299 + g * 0.587 + b * 0.114
-				r, g, b = r + (gray - r) * desaturation, g + (gray - g) * desaturation, b + (gray - b) * desaturation
+			Plot(job, px, py, coverY * Overlap(cx0, cx1, px), r, g, b, a)
+		end
+	end
+end
+
+-- The edges of a convex polygon (a ring of device points), each with the
+-- scale that turns its cross product into a signed distance, positive
+-- inside; nil for a polygon without area. modes[i] is edge i's: "soft"
+-- (anti-aliased, the default) or, for edges a neighbour shares, "open" or
+-- "closed" (a hard edge that leaves out or keeps pixel centres on it), so
+-- shared edges cover each pixel once.
+local function PolygonEdges(ring, modes)
+	local area = 0
+	for index, p in ipairs(ring) do
+		local q = ring[index % #ring + 1]
+		area = area + p[1] * q[2] - q[1] * p[2]
+	end
+	if math.abs(area) < 1e-12 then return nil end
+	local edges = {}
+	for index, p in ipairs(ring) do
+		local q = ring[index % #ring + 1]
+		local dx, dy = q[1] - p[1], q[2] - p[2]
+		local length = math.sqrt(dx * dx + dy * dy)
+		edges[index] = {
+			x = p[1], y = p[2], dx = dx, dy = dy,
+			scale = length > 0 and (area > 0 and 1 or -1) / length or nil,
+			mode = modes and modes[index] or "soft",
+		}
+	end
+	return edges
+end
+
+local function EdgeCoverage(edge, x, y)
+	if not edge.scale then return 1 end
+	local distance = (edge.dx * (y - edge.y) - edge.dy * (x - edge.x)) * edge.scale
+	if edge.mode == "open" then return distance > 0 and 1 or 0 end
+	if edge.mode == "closed" then return distance >= 0 and 1 or 0 end
+	return min(max(0.5 + distance, 0), 1)
+end
+
+-- (s, t) of point (x, y) in the bilinear quad with corners UL, LL, UR, LR.
+local function InverseBilinear(corners, x, y)
+	local a, d, b, c = corners[1], corners[2], corners[3], corners[4]
+	local ex, ey = b[1] - a[1], b[2] - a[2]
+	local fx, fy = d[1] - a[1], d[2] - a[2]
+	local gx, gy = a[1] - b[1] + c[1] - d[1], a[2] - b[2] + c[2] - d[2]
+	local hx, hy = x - a[1], y - a[2]
+	local k2 = gx * fy - gy * fx
+	local k1 = ex * fy - ey * fx + hx * gy - hy * gx
+	local k0 = hx * ey - hy * ex
+	local function S(t)
+		local sx, sy = ex + gx * t, ey + gy * t
+		if math.abs(sx) >= math.abs(sy) then return (hx - fx * t) / sx end
+		return (hy - fy * t) / sy
+	end
+	if math.abs(k2) < 1e-9 then
+		local t = -k0 / k1
+		return S(t), t
+	end
+	local root = math.sqrt(max(k1 * k1 - 4 * k0 * k2, 0))
+	local t = (-k1 - root) / (2 * k2)
+	local s = S(t)
+	if s < -0.5 or s > 1.5 or t < -0.5 or t > 1.5 then
+		t = (-k1 + root) / (2 * k2)
+		s = S(t)
+	end
+	return s, t
+end
+
+-- Any convex quad (corners UL, LL, UR, LR) or triangle: coverage from its
+-- edges, s and t (or barycentric weights) from the pixel centre.
+local function PaintPolygon(job, corners)
+	local quad, image = job.quad, job.image
+	local triangle = #corners == 3
+	local ring = triangle and corners or { corners[1], corners[3], corners[4], corners[2] }
+	local edges = PolygonEdges(ring, quad.edges)
+	if not edges then return end
+	local bx0, by0, bx1, by1 = math.huge, math.huge, -math.huge, -math.huge
+	for _, p in ipairs(ring) do
+		bx0, by0, bx1, by1 = min(bx0, p[1]), min(by0, p[2]), max(bx1, p[1]), max(by1, p[2])
+	end
+	local cx0, cy0 = max(job.x0, bx0 - 0.5), max(job.y0, by0 - 0.5)
+	local cx1, cy1 = min(job.x1, bx1 + 0.5), min(job.y1, by1 + 0.5)
+	if cx1 <= cx0 or cy1 <= cy0 then return end
+	local colors, uvCorners = quad.colors, UVCorners(quad.uv)
+	local p1, p2, p3 = corners[1], corners[2], corners[3]
+	local area = (p2[1] - p1[1]) * (p3[2] - p1[2]) - (p3[1] - p1[1]) * (p2[2] - p1[2])
+	for py = max(0, floor(cy0)), min(job.height - 1, floor(cy1 - 1e-9)) do
+		local y = py + 0.5
+		for px = max(0, floor(cx0)), min(job.width - 1, floor(cx1 - 1e-9)) do
+			local x = px + 0.5
+			local coverage = Overlap(job.x0, job.x1, px) * Overlap(job.y0, job.y1, py)
+			if triangle then
+				coverage = coverage * EdgeCoverage(edges[1], x, y) * EdgeCoverage(edges[2], x, y) * EdgeCoverage(edges[3], x, y)
+			else
+				coverage = coverage * max(0, EdgeCoverage(edges[1], x, y) + EdgeCoverage(edges[3], x, y) - 1)
+					* max(0, EdgeCoverage(edges[2], x, y) + EdgeCoverage(edges[4], x, y) - 1)
 			end
-			if masks then
-				for _, mask in ipairs(masks) do
-					if a <= 0 then break end
-					a = a * MaskAlpha(mask, px, py)
-				end
-			end
-			if blend == "ALPHAKEY" then
-				a = a > ALPHAKEY_THRESHOLD and 1 or 0
-			elseif blend == "DISABLE" then
-				a = 1
-			end
-			a = a * coverage
-			if a > 0 then
-				local offset = (py * W + px) * 3
-				if blend == "ADD" then
-					pixels[offset] = min(1, pixels[offset] + r * a)
-					pixels[offset + 1] = min(1, pixels[offset + 1] + g * a)
-					pixels[offset + 2] = min(1, pixels[offset + 2] + b * a)
-				elseif blend == "MOD" then
-					pixels[offset] = pixels[offset] * (1 - a + r * a)
-					pixels[offset + 1] = pixels[offset + 1] * (1 - a + g * a)
-					pixels[offset + 2] = pixels[offset + 2] * (1 - a + b * a)
+			if coverage > 0 then
+				local u, v, cr, cg, cb, ca
+				if triangle then
+					local w2 = ((x - p1[1]) * (p3[2] - p1[2]) - (p3[1] - p1[1]) * (y - p1[2])) / area
+					local w3 = ((p2[1] - p1[1]) * (y - p1[2]) - (x - p1[1]) * (p2[2] - p1[2])) / area
+					local w1 = 1 - w2 - w3
+					u, v = Lerp3(uvCorners, w1, w2, w3, 1), Lerp3(uvCorners, w1, w2, w3, 2)
+					cr, cg, cb, ca = Lerp3(colors, w1, w2, w3, 1), Lerp3(colors, w1, w2, w3, 2), Lerp3(colors, w1, w2, w3, 3), Lerp3(colors, w1, w2, w3, 4)
 				else
-					pixels[offset] = pixels[offset] * (1 - a) + r * a
-					pixels[offset + 1] = pixels[offset + 1] * (1 - a) + g * a
-					pixels[offset + 2] = pixels[offset + 2] * (1 - a) + b * a
+					local s, t = InverseBilinear(corners, x, y)
+					s, t = min(max(s, 0), 1), min(max(t, 0), 1)
+					u, v = Lerp4(uvCorners, s, t, 1), Lerp4(uvCorners, s, t, 2)
+					cr, cg, cb, ca = Lerp4(colors, s, t, 1), Lerp4(colors, s, t, 2), Lerp4(colors, s, t, 3), Lerp4(colors, s, t, 4)
 				end
+				Plot(job, px, py, coverage, Fragment(image, quad.wrap, u, v, cr, cg, cb, ca))
 			end
 		end
 	end
+end
+
+-- Whether quad corners (UL, LL, UR, LR) span an axis-aligned rectangle.
+local function IsRect(pos)
+	return #pos == 8 and pos[1] == pos[3] and pos[5] == pos[7] and pos[2] == pos[6] and pos[4] == pos[8]
+		and pos[1] < pos[5] and pos[2] < pos[4]
+end
+
+-- Paints a quad: 4 corners (UL, LL, UR, LR), or 3 for a triangle.
+local function Paint(canvas, quad, view, scale)
+	local function X(value) return (value - view.left) * scale end
+	local function Y(value) return (value - view.top) * scale end
+	local image = quad.image
+	if not quad.glyph and type(image) == "string" then
+		image = Image(image)
+		if not image then return end
+	end
+	-- What the quad may draw on: its clip rect, narrowed by masks that hide
+	-- everything outside their own rect.
+	local job = {
+		pixels = canvas.pixels, width = canvas.width, height = canvas.height, quad = quad, image = image,
+		x0 = -math.huge, y0 = -math.huge, x1 = math.huge, y1 = math.huge,
+	}
+	local clip = quad.clip
+	if clip then
+		job.x0, job.y0 = X(clip.left), Y(clip.top)
+		job.x1, job.y1 = X(clip.left + clip.width), Y(clip.top + clip.height)
+	end
+	job.masks = quad.masks and PixelMasks(quad.masks, X, Y, scale)
+	for _, mask in ipairs(job.masks or {}) do
+		if mask.hidesH then job.x0, job.x1 = max(job.x0, mask.x0), min(job.x1, mask.x0 + mask.width) end
+		if mask.hidesV then job.y0, job.y1 = max(job.y0, mask.y0), min(job.y1, mask.y0 + mask.height) end
+	end
+	if job.x1 <= job.x0 or job.y1 <= job.y0 then return end
+	local pos = quad.pos
+	if quad.glyph or IsRect(pos) then
+		PaintRect(job, X(pos[1]), Y(pos[2]), X(pos[7]), Y(pos[8]))
+		return
+	end
+	local corners = {}
+	for index = 1, #pos, 2 do corners[#corners + 1] = { X(pos[index]), Y(pos[index + 1]) } end
+	PaintPolygon(job, corners)
 end
 
 local function Hex(color)

@@ -126,6 +126,78 @@ describe("wowproof on wowmock", function()
 		end)
 	end)
 
+	describe("rotation and lines", function()
+		local adapter, frame
+
+		before_each(function()
+			Mock.Install()
+			Mock.InstallUI()
+			adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
+			frame = CreateFrame("Frame", nil, UIParent)
+			frame:SetSize(20, 20)
+			frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		end)
+
+		local function Render()
+			local Layout = require("wowproof.layout")
+			local Paint = require("wowproof.paint")
+			local Quads = require("wowproof.quads")
+			return Paint.Render({
+				adapter = adapter, root = frame, layout = Layout.New(adapter, { width = 400, height = 300 }),
+				pad = 0, context = Quads.Context, background = "#000000",
+			})
+		end
+
+		it("keeps a texture's rotation and its point for the adapter", function()
+			local arrow = frame:CreateTexture(nil, "ARTWORK")
+			assert.equals(0, (arrow:GetRotation()))
+			arrow:SetRotation(math.pi / 2, { x = 0.25, y = 1 })
+			assert.equals(math.pi / 2, (arrow:GetRotation()))
+			assert.equals(math.pi / 2, adapter.Texture(arrow).rotation)
+			assert.same({ x = 0.25, y = 1 }, adapter.Texture(arrow).rotationPoint)
+			assert.same({}, adapter.Gaps(arrow))
+		end)
+
+		it("keeps a line's ends and thickness for the adapter", function()
+			local line = frame:CreateLine(nil, "ARTWORK")
+			assert.equals(1, line:GetThickness())
+			assert.is_nil(adapter.Line(line).startPoint)
+			line:SetStartPoint("TOPLEFT", frame, 2, -10)
+			line:SetEndPoint("TOPLEFT", nil, 18, -10)
+			line:SetThickness(2)
+			line:SetColorTexture(1, 0, 0, 1)
+			assert.same({ "TOPLEFT", frame, 2, -10 }, { line:GetStartPoint() })
+			assert.same({ "TOPLEFT", frame, 18, -10 }, { line:GetEndPoint() })
+			assert.same({
+				startPoint = { point = "TOPLEFT", relativeTo = frame, x = 2, y = -10 },
+				endPoint = { point = "TOPLEFT", x = 18, y = -10 },
+				thickness = 2,
+			}, adapter.Line(line))
+			assert.same({}, adapter.Gaps(line))
+			assert.is_nil(adapter.Line(frame))
+			line:ClearAllPoints()
+			assert.is_nil(line:GetStartPoint())
+		end)
+
+		it("renders a line between its ends on the quad backend", function()
+			local Rasterize = require("wowproof.rasterize")
+			local line = frame:CreateLine(nil, "ARTWORK")
+			line:SetStartPoint("TOPLEFT", frame, 2, -10)
+			line:SetEndPoint("TOPLEFT", frame, 18, -10)
+			line:SetThickness(2)
+			line:SetColorTexture(1, 0, 0, 1)
+			local scene = Render()
+			assert.equals(1, #scene.quads)
+			assert.same({ 2, 9, 2, 11, 18, 9, 18, 11 }, scene.quads[1].pos)
+			local rgba, width = Rasterize.Render(scene, 1)
+			local function Red(x, y) return rgba:byte((y * width + x) * 4 + 1) end
+			assert.equals(255, Red(10, 9))
+			assert.equals(255, Red(10, 10))
+			assert.equals(0, Red(10, 8))
+			assert.equals(0, Red(1, 10))
+		end)
+	end)
+
 	it("reads a font string's shadow and the named colours of |cn codes", function()
 		local adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
 		local text = UIParent:CreateFontString(nil, "ARTWORK", "GameFontNormal")

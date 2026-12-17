@@ -188,10 +188,37 @@ function Layout:FillRect(bar, static)
 	return fill, coords
 end
 
+-- A line's ends in screen units, { x1, y1, x2, y2, thickness }, or nil while
+-- either end is unset or unresolved. Each end is a point on its relative
+-- region plus the offset, like SetPoint.
+function Layout:LineEnds(region)
+	local line = self.adapter.Line and self.adapter.Line(region)
+	if not line or not line.startPoint or not line.endPoint then return nil end
+	local scale = self:Scale(region)
+	local ends = { thickness = (line.thickness or 1) * scale }
+	for index, anchor in ipairs({ line.startPoint, line.endPoint }) do
+		local target = self:Rect(anchor.relativeTo or self.adapter.Parent(region))
+		local fraction = FRACTIONS[anchor.point]
+		if not target then return nil end
+		if not fraction then error("unknown anchor point " .. tostring(anchor.point), 2) end
+		ends[index * 2 - 1] = target.left + fraction[1] * target.width + (anchor.x or 0) * scale
+		ends[index * 2] = target.top + fraction[2] * target.height - (anchor.y or 0) * scale
+	end
+	return ends
+end
+
 function Layout:Resolve(region)
 	local adapter = self.adapter
 	local bar = adapter.FillOf and adapter.FillOf(region)
 	if bar then return (self:FillRect(bar, true)) end
+	if adapter.Type(region) == "Line" then
+		-- A line's rect holds the line and its thickness.
+		local ends = self:LineEnds(region)
+		if not ends then return nil end
+		local half = ends.thickness / 2
+		local left, top = math.min(ends[1], ends[3]) - half, math.min(ends[2], ends[4]) - half
+		return { left = left, top = top, width = math.abs(ends[3] - ends[1]) + half * 2, height = math.abs(ends[4] - ends[2]) + half * 2 }
+	end
 	local points = adapter.Points(region)
 	local parent = adapter.Parent(region)
 	if #points == 0 then

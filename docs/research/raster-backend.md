@@ -16,7 +16,12 @@ frozen and goes away once the quad backend is the default.
 - `wowproof/rasterize.lua` paints the quads into an RGBA buffer through LuaJIT
   ffi. It blends in sRGB like the client: `BLEND` is source over, `ADD` adds
   and `MOD` multiplies. It samples bilinearly and repeats texture coordinates
-  beyond 0 to 1.
+  beyond 0 to 1 unless the quad clamps them. Axis-aligned quads cover pixels
+  exactly. Other convex quads (lines) and triangles (wedges) get their
+  coverage from each edge's distance to the pixel centre, and their texture
+  coordinates and colours from the inverse bilinear map or barycentric
+  weights. Edges that two triangles of one fan share are hard, so the fan
+  shows no seams.
 - `wowproof/glyphs.lua` binds FreeType through ffi. Text uses the real `.ttf`
   advances, kerning, ascender and descender, and hinted glyph bitmaps at the
   device pixel size, snapped to the pixel grid.
@@ -124,6 +129,4 @@ cost.
 ## What the prototype does not do yet
 
 - Word wrap, `SetSpacing`, shadows and `MONOCHROME` text.
-- Rotated quads: the rasteriser treats every quad as an axis-aligned
-  rectangle, which is all paint emits today.
 - Tiling atlases still draw once, as in the SVG backend.
