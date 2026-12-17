@@ -181,6 +181,7 @@ describe("wowmock XML", function()
 	</Button>
 	<XmlIntrinsicButton name="XmlIntrinsicTemplate" virtual="true">
 		<Scripts>
+			<OnLoad>self.ownLoadAfterIntrinsic = self.intrinsicLoaded</OnLoad>
 			<OnShow>self.ownShow = true</OnShow>
 		</Scripts>
 	</XmlIntrinsicButton>
@@ -199,6 +200,8 @@ describe("wowmock XML", function()
 		local child = XmlIntrinsicHost.Child
 		assert.equals("Button", child:GetObjectType())
 		assert.is_true(child.intrinsicLoaded)
+		-- The intrinsic's handler without an intrinsicOrder runs before the template's own.
+		assert.is_true(child.ownLoadAfterIntrinsic)
 		-- A postcall intrinsic handler runs after the template's own.
 		child:RunScript("OnShow")
 		assert.is_true(child.ownShow)

@@ -83,7 +83,7 @@ local function True(value) return value == "true" end
 Xml.FRAME_TYPES = {}
 for tag in ([[Frame Button CheckButton Slider StatusBar EditBox ScrollFrame GameTooltip Cooldown Model PlayerModel
 	ModelScene ColorSelect MessageFrame ScrollingMessageFrame SimpleHTML MovieFrame EventFrame DropdownButton
-	ItemButton]]):gmatch("%S+") do
+	ItemButton Minimap]]):gmatch("%S+") do
 	Xml.FRAME_TYPES[tag] = true
 end
 
@@ -328,13 +328,15 @@ local function CompileScript(element, path)
 	return assert(loadstring(source, "@" .. path .. " " .. element.tag))()
 end
 
-local function ApplyScripts(frame, element, path)
+-- An intrinsic's own handlers without an intrinsicOrder run before the
+-- frame's (precall): Blizzard's templates leave OnLoad_Intrinsic to them.
+local function ApplyScripts(frame, element, path, intrinsic)
 	local scripts = Child(element, "Scripts")
 	for _, script in ipairs(scripts and scripts.children or {}) do
 		local fn = CompileScript(script, path)
 		local previous = frame.__state.scripts[script.tag]
 		local inherit = script.attributes.inherit
-		local order = script.attributes.intrinsicOrder
+		local order = script.attributes.intrinsicOrder or intrinsic and "precall" or nil
 		if fn and order then
 			-- An intrinsic's precall or postcall handler (Methods:RunScript).
 			frame.__state.intrinsicScripts = frame.__state.intrinsicScripts or {}
@@ -418,8 +420,9 @@ end
 
 local CreateFrameElement
 
--- A frame element's content built into `frame` (a template's, or its own).
-local function BuildFrame(frame, element, path)
+-- A frame element's content built into `frame` (a template's, its own, or
+-- an intrinsic's).
+local function BuildFrame(frame, element, path, intrinsic)
 	local attributes = element.attributes
 	if attributes.frameStrata then frame:SetFrameStrata(attributes.frameStrata) end
 	if attributes.frameLevel then frame:SetFrameLevel(tonumber(attributes.frameLevel)) end
@@ -475,7 +478,7 @@ local function BuildFrame(frame, element, path)
 	pending = outer
 	for _, work in ipairs(waiting) do work() end
 	CreateAnimations(frame, element, path)
-	ApplyScripts(frame, element, path)
+	ApplyScripts(frame, element, path, intrinsic)
 end
 
 function CreateFrameElement(element, parent, path)
@@ -508,7 +511,7 @@ local function RegisterIntrinsic(element, path)
 		build = function(frame)
 			if base then base.build(frame) end
 			Mock.ApplyTemplates(frame, a.inherits)
-			BuildFrame(frame, element, path)
+			BuildFrame(frame, element, path, true)
 		end,
 	}
 end
