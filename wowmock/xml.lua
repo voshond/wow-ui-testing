@@ -296,10 +296,12 @@ end
 
 local function RegisterTemplate(element, path)
 	local inherits = element.attributes.inherits
-	Mock.templates[element.attributes.name] = function(frame)
+	local function build(frame)
 		Mock.ApplyTemplates(frame, inherits)
 		BuildFrame(frame, element, path)
 	end
+	Mock.templates[element.attributes.name] = build
+	Mock.xmlTemplates[element.attributes.name] = { build = build, inherits = inherits or "" }
 end
 
 local function CreateFontElement(element)

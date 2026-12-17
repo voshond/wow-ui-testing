@@ -80,6 +80,30 @@ describe("wowmock XML", function()
 		assert.has_no_error(function() made:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" }) end)
 	end)
 
+	it("answers mixin method reads on XML-built frames only from their own mixins", function()
+		_G.XmlProbeMixin = { Probe = function() return "probe" end }
+		Xml.Load(Xml.Parse([[<Ui>
+	<Frame name="XmlProbeTemplate" virtual="true" mixin="XmlProbeMixin"/>
+	<Frame name="XmlProbeChildTemplate" virtual="true" inherits="XmlProbeTemplate"/>
+	<Frame name="XmlProbeHostTemplate" virtual="true" inherits="XmlProbeTemplate, HostOnlyTemplate"/>
+</Ui>]]), "probe.xml", function() end)
+		for _, template in ipairs({ "XmlProbeTemplate", "XmlProbeChildTemplate" }) do
+			local frame = CreateFrame("Frame", nil, UIParent, template)
+			assert.equals("probe", frame:Probe())
+			assert.is_nil(frame.GetNineSlicePiece)
+			assert.is_nil(frame.SetBackdrop)
+			assert.equals("function", type(frame.SetPoint))
+		end
+		-- A template the mock does not know may bring any Blizzard mixin.
+		for _, template in ipairs({ "XmlProbeHostTemplate", "XmlProbeTemplate, HostOnlyTemplate" }) do
+			assert.equals("function", type(CreateFrame("Frame", nil, UIParent, template).SetBackdrop))
+		end
+		-- A host's Lua builder replacing an XML template brings no mixins itself.
+		Mock.templates.XmlProbeTemplate = function() end
+		assert.equals("function", type(CreateFrame("Frame", nil, UIParent, "XmlProbeChildTemplate").SetBackdrop))
+		_G.XmlProbeMixin = nil
+	end)
+
 	it("lets a host register Lua templates the same way", function()
 		Mock.templates.HostTemplate = function(frame) frame.host = true end
 		local frame = CreateFrame("Frame", nil, UIParent, "HostTemplate")
