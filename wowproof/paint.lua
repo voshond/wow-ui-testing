@@ -181,7 +181,9 @@ local function CompareKeys(a, b)
 	return false
 end
 
+-- The region and its descendants, less the subtrees options.skip(region) leaves out.
 function Context:Collect(region, out)
+	if region ~= self.root and self.skip and self.skip(region) then return out end
 	out[#out + 1] = region
 	for _, child in ipairs(self.adapter.Children(region)) do self:Collect(child, out) end
 	return out
@@ -628,6 +630,7 @@ function Paint.Render(options)
 		adapter = adapter,
 		layout = layout,
 		root = root,
+		skip = options.skip,
 		image = options.image or function() return nil end,
 		atlas = options.atlas or function() return nil end,
 		fontFile = options.fontFile or function() return nil end,
