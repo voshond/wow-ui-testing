@@ -4,6 +4,7 @@ local Paint = require("wowproof.paint")
 local Raster = require("wowproof.raster")
 local Sheet = require("wowproof.sheet")
 local Tree = require("wowproof.tree")
+local GameFonts = require("wowproof.sources.game_fonts")
 
 local Proof = {}
 Proof.__index = Proof
@@ -115,16 +116,21 @@ local function FontFiles(dirs)
 	return files
 end
 
--- The .ttf file for a font path: same file name in fonts.dirs, else the file
--- whose name carries the family and weight the host maps it to.
+-- The .ttf file for a font path: same file name in fonts.dirs, else the
+-- client's own file through fonts.source (default: the game font source for
+-- the pinned build), else the file whose name carries the family and weight
+-- the host maps it to.
 function Proof:FontFile(path)
-	local fonts = self.assets.fonts
-	if not fonts then return nil end
+	local fonts = self.assets.fonts or {}
 	self.fontFiles = self.fontFiles or FontFiles(fonts.dirs)
 	local base = type(path) == "string" and path:match("([^\\/]+)$")
 	for _, file in ipairs(self.fontFiles) do
 		if base and file:match("([^/]+)$"):lower() == base:lower() then return file end
 	end
+	local source = fonts.source or GameFonts.Default()
+	local real = source and source(path)
+	if real then return real end
+	if not self.assets.fonts then return nil end
 	local family, weight = self:Font(path)
 	local wanted = family and family:gsub("%s+", ""):lower()
 	local weightName = WEIGHT_NAMES[weight or 400]
@@ -135,20 +141,36 @@ function Proof:FontFile(path)
 	return self.fontFiles[1]
 end
 
+-- Intrinsic text size for the layout, through wowproof.text at the device
+-- pixel size the snapshot draws at. Nil without LuaJIT or a font file.
+function Proof:Measurer(scale)
+	local ok, Text = pcall(require, "wowproof.text")
+	if not ok then return nil end
+	return function(region, text, effective, width)
+		local path = self:FontFile(text.font)
+		local layout = path and Text.Layout({
+			text = text.text, file = path, height = text.size or 12, scale = scale * effective, width = width,
+			wordWrap = text.wordWrap, nonSpaceWrap = text.nonSpaceWrap, spacing = text.spacing, maxLines = text.maxLines,
+		})
+		if layout then return layout.width, layout.height end
+	end
+end
+
 local function FileName(name)
 	return (name:gsub("[^%w%-_]+", "-"))
 end
 
 function Proof:Render(region, options)
 	options = options or {}
-	local layout = Layout.New(self.adapter, self.screen)
+	local scale = options.scale or self.scale
+	local layout = Layout.New(self.adapter, self.screen, { measure = self:Measurer(scale) })
 	if self.settle then self.settle(layout, region) end
 	local svg, info = Paint.Render({
 		adapter = self.adapter,
 		layout = layout,
 		root = region,
 		pad = options.pad,
-		scale = options.scale or self.scale,
+		scale = scale,
 		context = self.backend == "quads" and require("wowproof.quads").Context or nil,
 		fontFile = function(path) return self:FontFile(path) end,
 		debug = options.debug,

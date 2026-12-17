@@ -16,10 +16,13 @@ Layout.FRACTIONS = FRACTIONS
 
 local UNRESOLVED = false
 
-function Layout.New(adapter, screen)
+-- options.measure(region, text, effectiveScale, width) -> width, height in the
+-- region's own units: the text measurer (wowproof.text) for intrinsic sizes.
+function Layout.New(adapter, screen, options)
 	screen = screen or { width = 1920, height = 1080 }
 	return setmetatable({
 		adapter = adapter,
+		measure = options and options.measure,
 		screen = { left = 0, top = 0, width = screen.width, height = screen.height },
 		rects = {},
 		scales = {},
@@ -77,10 +80,17 @@ end
 
 function Layout:IntrinsicSize(region, width, height)
 	if self.adapter.Type(region) ~= "FontString" then return width, height end
+	if width ~= 0 and height ~= 0 then return width, height end
 	local text = self.adapter.Text(region)
 	local size = text and text.size or 12
-	if width == 0 then width = #tostring(text and text.text or "") * size * 0.55 end
-	if height == 0 then height = size end
+	local measuredWidth, measuredHeight
+	if self.measure and text and text.text ~= nil then
+		-- A set width wraps the text, and the height follows the lines.
+		measuredWidth, measuredHeight = self.measure(region, text, self:Scale(region), width)
+	end
+	-- Without the measurer (no LuaJIT or no font file): a rough per-character guess.
+	if width == 0 then width = measuredWidth or #tostring(text and text.text or "") * size * 0.55 end
+	if height == 0 then height = measuredHeight or size end
 	return width, height
 end
 

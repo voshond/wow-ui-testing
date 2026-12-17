@@ -1,6 +1,7 @@
 local Scene = require("wowproof.scene")
 local Layout = require("wowproof.layout")
 local Tree = require("wowproof.tree")
+local Markup = require("wowproof.markup")
 
 local Paint = {}
 
@@ -468,98 +469,10 @@ local ANCHORS = { LEFT = "start", CENTER = "middle", RIGHT = "end" }
 
 local GLYPH_WIDTH = 0.62
 
-local function Fields(body)
-	local fields = {}
-	for field in (body .. ":"):gmatch("([^:]*):") do fields[#fields + 1] = field end
-	return fields
-end
-
-local function Positive(value)
-	value = tonumber(value)
-	if value and value > 0 then return value end
-	return nil
-end
-
-local function InlineTexture(body)
-	local fields = Fields(body)
-	if fields[1] == "" then return nil end
-	local icon = {
-		texture = { file = fields[1] },
-		height = Positive(fields[2]),
-		width = Positive(fields[3]),
-		x = tonumber(fields[4]) or 0,
-		y = tonumber(fields[5]) or 0,
-	}
-	local fileWidth, fileHeight = Positive(fields[6]), Positive(fields[7])
-	local left, right, top, bottom = tonumber(fields[8]), tonumber(fields[9]), tonumber(fields[10]), tonumber(fields[11])
-	if fileWidth and fileHeight and left and right and top and bottom then
-		icon.texture.texCoords = { left / fileWidth, right / fileWidth, top / fileHeight, bottom / fileHeight }
-	end
-	local red, green, blue = tonumber(fields[12]), tonumber(fields[13]), tonumber(fields[14])
-	if red and green and blue then icon.texture.vertexColor = { red / 255, green / 255, blue / 255, 1 } end
-	return icon
-end
-Paint.InlineTexture = InlineTexture
-
-local function InlineAtlas(body)
-	local fields = Fields((body:gsub("^:", "")))
-	if fields[1] == "" then return nil end
-	return {
-		texture = { atlas = fields[1] },
-		height = Positive(fields[2]),
-		width = Positive(fields[3]),
-		x = tonumber(fields[4]) or 0,
-		y = tonumber(fields[5]) or 0,
-	}
-end
-Paint.InlineAtlas = InlineAtlas
-
-local function HexColor(code)
-	return {
-		tonumber(code:sub(3, 4), 16) / 255,
-		tonumber(code:sub(5, 6), 16) / 255,
-		tonumber(code:sub(7, 8), 16) / 255,
-		tonumber(code:sub(1, 2), 16) / 255,
-	}
-end
-
-local function Segments(text, baseColor)
-	local segments, color, run, position = {}, baseColor, {}, 1
-	local function Flush()
-		local joined = table.concat(run)
-		if joined ~= "" then segments[#segments + 1] = { joined, color } end
-		run = {}
-	end
-	text = text:gsub("|n", "\n")
-	while position <= #text do
-		local stop = text:find("|[cTAr]", position) or #text + 1
-		run[#run + 1] = text:sub(position, stop - 1)
-		if stop > #text then break end
-		local code = text:match("^|c(%x%x%x%x%x%x%x%x)", stop)
-		local textureBody = text:match("^|T(.-)|t", stop)
-		local atlasBody = text:match("^|A(.-)|a", stop)
-		if code then
-			Flush()
-			color = HexColor(code)
-			position = stop + 10
-		elseif text:sub(stop, stop + 1) == "|r" then
-			Flush()
-			color = baseColor
-			position = stop + 2
-		elseif textureBody or atlasBody then
-			Flush()
-			local icon = textureBody and InlineTexture(textureBody) or atlasBody and InlineAtlas(atlasBody)
-			if icon then segments[#segments + 1] = { icon = icon } end
-			position = stop + (textureBody or atlasBody):len() + 4
-		else
-			run[#run + 1] = "|"
-			position = stop + 1
-		end
-	end
-	Flush()
-	return segments
-end
+local Segments = Markup.Segments
 Paint.Segments = Segments
+Paint.InlineTexture = Markup.InlineTexture
+Paint.InlineAtlas = Markup.InlineAtlas
 
 local GLYPH_CLASSES = {
 	{ "[ ijlI%.,:;'!|]", 0.28 },

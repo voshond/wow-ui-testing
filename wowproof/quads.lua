@@ -4,7 +4,7 @@
 -- Corners are in the client's SetTexCoord order: upper left, lower left,
 -- upper right, lower right. Positions are UI units; wowproof.rasterize paints it.
 local Paint = require("wowproof.paint")
-local Glyphs = require("wowproof.glyphs")
+local Text = require("wowproof.text")
 
 local Multiply, Clamp, Intersect, Edges = Paint.Multiply, Paint.Clamp, Paint.Intersect, Paint.Edges
 
@@ -132,29 +132,6 @@ end
 
 -- Text
 
-local function Lines(segments)
-	local lines, current = {}, {}
-	lines[1] = current
-	for _, segment in ipairs(segments) do
-		if segment.icon then
-			current[#current + 1] = segment
-		else
-			local text, color = segment[1], segment[2]
-			local start = 1
-			while true do
-				local stop = text:find("\n", start, true)
-				local piece = text:sub(start, (stop or #text + 1) - 1)
-				if piece ~= "" then current[#current + 1] = { piece, color } end
-				if not stop then break end
-				current = {}
-				lines[#lines + 1] = current
-				start = stop + 1
-			end
-		end
-	end
-	return lines
-end
-
 -- Grows a glyph's coverage by radius pixels, for OUTLINE and THICKOUTLINE.
 local function Dilate(glyph, radius)
 	local key = "outline" .. radius
@@ -203,76 +180,65 @@ function Context:GlyphQuad(bitmap, penX, baseline, color, alpha)
 	})
 end
 
-function Context:LineWidth(sized, line, size)
-	local width = 0
-	for _, piece in ipairs(line) do
-		if piece.icon then
-			local iconWidth = self:IconSize(piece.icon, size)
-			piece.width = iconWidth
-			width = width + iconWidth + math.max(piece.icon.x, 0)
-		else
-			piece.width = Glyphs.Width(sized, piece[1]) / self.scale
-			width = width + piece.width
-		end
-	end
-	return width
-end
-
-function Context:DrawRun(sized, text, penX, baseline, color, alpha, outline)
-	local scale, previous = self.scale, nil
-	local pen = penX * scale
-	for _, code in ipairs(Glyphs.Codes(text)) do
-		local glyph = Glyphs.Glyph(sized, code)
-		pen = pen + Glyphs.Kerning(sized, previous, glyph.index)
-		local bitmap = outline and Dilate(glyph, outline) or glyph
-		self:GlyphQuad(bitmap, math.floor(pen + 0.5) / scale, baseline, outline and BLACK or color, alpha)
-		pen = pen + glyph.advance
-		previous = glyph.index
-	end
+-- The measured layout of a font string, at the device pixel size it draws at.
+function Context:TextLayout(region, text, rect)
+	local path = self.fontFile(text.font)
+	local effective = self.layout:Scale(region)
+	return path and Text.Layout({
+		text = text.text,
+		file = path,
+		height = text.size or 12,
+		scale = self.scale * effective,
+		width = rect.width / effective,
+		maxHeight = rect.height / effective,
+		wordWrap = text.wordWrap,
+		nonSpaceWrap = text.nonSpaceWrap,
+		maxLines = text.maxLines,
+		spacing = text.spacing,
+		color = text.color or Paint.DEFAULT_TEXT_COLOR,
+		iconSize = function(icon, height) return self:IconSize(icon, height) end,
+	}), effective
 end
 
 function Context:DrawText(region, rect, alpha)
 	local text = self.adapter.Text(region)
 	if not text or text.text == nil or tostring(text.text) == "" then return end
-	local size = text.size or 12
-	local path = self.fontFile(text.font)
-	local sized = path and Glyphs.Sized(path, size * self.scale)
-	if not sized then
+	local layout, effective = self:TextLayout(region, text, rect)
+	if not layout then
 		self:DrawPlaceholder(rect, alpha)
 		return
 	end
 	local scale = self.scale
 	local flags = text.flags or ""
 	local outline = flags:find("OUTLINE", 1, true)
-		and math.max(1, math.floor(scale * (flags:find("THICK", 1, true) and 1.2 or 0.6) + 0.5)) or nil
-	local lines = Lines(Paint.Segments(tostring(text.text), text.color or Paint.DEFAULT_TEXT_COLOR))
-	local lineHeight = (sized.ascender - sized.descender) / scale
-	local block = lineHeight * #lines
+		and math.max(1, math.floor(layout.scale * (flags:find("THICK", 1, true) and 1.2 or 0.6) + 0.5)) or nil
+	local lineHeight, spacing = layout.lineHeight * effective, layout.spacing * effective
+	local block = layout.height * effective
 	local top = rect.top + (rect.height - block) / 2
 	if text.justifyV == "TOP" then top = rect.top elseif text.justifyV == "BOTTOM" then top = rect.top + rect.height - block end
 	local justify = text.justifyH or "CENTER"
-	for index, line in ipairs(lines) do
-		local lineTop = top + (index - 1) * lineHeight
-		local baseline = math.floor((lineTop + sized.ascender / scale) * scale + 0.5) / scale
-		local width = self:LineWidth(sized, line, size)
+	for index, line in ipairs(layout.lines) do
+		local lineTop = top + (index - 1) * (lineHeight + spacing)
+		local baseline = math.floor((lineTop + layout.ascent * effective) * scale + 0.5) / scale
+		local width = line.width * effective
 		local left = rect.left
 		if justify == "CENTER" then left = rect.left + (rect.width - width) / 2 elseif justify == "RIGHT" then left = rect.left + rect.width - width end
+		local pen = math.floor(left * scale + 0.5)
 		for pass = outline and 1 or 2, 2 do
-			local cursor = left
-			for _, piece in ipairs(line) do
-				if piece.icon then
+			for _, placed in ipairs(line.items) do
+				local item, x = placed.item, (pen + placed.x) / scale
+				if item.icon then
 					if pass == 2 then
-						local iconWidth, iconHeight = self:IconSize(piece.icon, size)
+						local iconWidth, iconHeight = item.width * effective, item.height * effective
 						local middle = lineTop + lineHeight / 2
-						self:PaintTexture(piece.icon.texture, {
-							left = cursor + piece.icon.x, top = middle - iconHeight / 2 - piece.icon.y,
+						self:PaintTexture(item.icon.texture, {
+							left = x + item.icon.x * effective, top = middle - iconHeight / 2 - item.icon.y * effective,
 							width = iconWidth, height = iconHeight,
 						}, alpha)
 					end
-					cursor = cursor + piece.width + math.max(piece.icon.x, 0)
 				else
-					self:DrawRun(sized, piece[1], cursor, baseline, piece[2], alpha, pass == 1 and outline or nil)
-					cursor = cursor + piece.width
+					local bitmap = pass == 1 and Dilate(item.glyph, outline) or item.glyph
+					self:GlyphQuad(bitmap, math.floor(pen + placed.x + 0.5) / scale, baseline, pass == 1 and BLACK or item.color, alpha)
 				end
 			end
 		end
