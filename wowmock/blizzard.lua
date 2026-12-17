@@ -176,6 +176,13 @@ end
 
 local function noop() end
 
+local function SecureCopy(value)
+	if type(value) ~= "table" or Mock.IsSecret(value) then return value end
+	local copy = {}
+	for key, field in pairs(value) do copy[SecureCopy(key)] = SecureCopy(field) end
+	return copy
+end
+
 local function Mixin(object, ...)
 	for i = 1, select("#", ...) do
 		for key, value in pairs((select(i, ...))) do object[key] = value end
@@ -191,6 +198,7 @@ local ENGINE = {
 	CreateSecureDelegate = function(fn) return Mock.SecureDelegate(fn) end,
 	AddSourceLocationExclude = noop,
 	GetCurrentEnvironment = function() return _G end,
+	GetGlobalEnvironment = function() return _G end,
 	forceinsecure = noop,
 	secureexecuterange = function(list, fn, ...)
 		for key, value in pairs(list) do fn(key, value, ...) end
@@ -199,14 +207,34 @@ local ENGINE = {
 	IsControlKeyDown = function() return false end,
 	IsAltKeyDown = function() return false end,
 	IsMetaKeyDown = function() return false end,
+	-- The secure environment's helpers. The mock's objects have one table, so
+	-- the forbidden table is the object; secretwrap keeps values as they are.
+	GetForbiddenObjectTable = function(object) return object end,
+	secretwrap = function(...) return ... end,
+	securecopy = SecureCopy,
+	mapvalues = function(fn, ...)
+		local mapped = {}
+		for i = 1, select("#", ...) do mapped[i] = fn((select(i, ...))) end
+		return unpack(mapped, 1, select("#", ...))
+	end,
 	-- Blizzard_ScriptErrors hands the client its error frame. The mock keeps
 	-- raising errors (geterrorhandler stays error), so specs see them.
 	seterrorhandler = function(handler) Mock.errorHandler = handler end,
 }
 
+-- Each addon's private table (the `...` of its files), by folder, shared by
+-- every Blizzard.Load of it until the next install.
+local namespaces = {}
+
+local function Namespace(folder)
+	namespaces[folder] = namespaces[folder] or {}
+	return namespaces[folder]
+end
+
 -- Adds the engine functions Blizzard's Lua calls while it loads. Mock.Install
 -- calls it before it loads Blizzard.DEFAULT.
 function Blizzard.Install()
+	namespaces = {}
 	for name, fn in pairs(ENGINE) do
 		if rawget(_G, name) == nil then _G[name] = fn end
 	end
@@ -239,7 +267,7 @@ function Blizzard.Load(name, options)
 	local toc = Blizzard.Toc(folder)
 	if options.files then
 		for _, path in ipairs(toc.files) do
-			if Listed(path, options.files) then LoadOne(path, folder, {}, report) end
+			if Listed(path, options.files) then LoadOne(path, folder, Namespace(folder), report) end
 		end
 		return report
 	end
@@ -248,8 +276,7 @@ function Blizzard.Load(name, options)
 	for _, dependency in ipairs(toc.dependencies) do
 		Blizzard.Load(dependency, { survey = options.survey, report = report })
 	end
-	local ns = {}
-	for _, path in ipairs(toc.files) do LoadOne(path, folder, ns, report) end
+	for _, path in ipairs(toc.files) do LoadOne(path, folder, Namespace(folder), report) end
 	return report
 end
 

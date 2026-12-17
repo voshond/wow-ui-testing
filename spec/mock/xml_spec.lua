@@ -206,6 +206,31 @@ describe("wowmock XML", function()
 		_G.XmlIntrinsicMixin = nil
 	end)
 
+	it("loads what a ScopedModifier holds and applies <Mixins>, secure delegates last", function()
+		_G.XmlPrivateMixin = {
+			Touch = function(self) return issecure() end,
+			OnLoad_Private = function(self) self.privateLoaded = true end,
+		}
+		_G.XmlInboundMixin = { Touch = XmlPrivateMixin.Touch, kind = "inbound" }
+		Xml.Load(Xml.Parse([[<Ui>
+	<ScopedModifier forbidden="true">
+		<Frame name="XmlScopedTemplate" virtual="true">
+			<Mixins>
+				<Mixin key="XmlInboundMixin" source="secure" secureDelegates="true"/>
+				<Mixin key="XmlPrivateMixin" source="secure"/>
+			</Mixins>
+			<Scripts><OnLoad method="OnLoad_Private"/></Scripts>
+		</Frame>
+	</ScopedModifier>
+</Ui>]]), "scoped.xml", function() end)
+		local frame = CreateFrame("Frame", nil, UIParent, "XmlScopedTemplate")
+		assert.is_true(frame.privateLoaded)
+		assert.equals("inbound", frame.kind)
+		assert.is_false(XmlPrivateMixin.Touch(frame))
+		assert.is_true(frame:Touch())
+		_G.XmlPrivateMixin, _G.XmlInboundMixin = nil, nil
+	end)
+
 	it("styles Blizzard's UIPanelButtonTemplate and builds its intrinsic EventFrame, when present", function()
 		if not Mock.regionTemplates.UIPanelButtonHighlightTexture then
 			assert.is_nil(os.getenv("WUT_REQUIRE_CLIENT_SOURCE"), "run bash scripts/update-client-source.sh --sync")

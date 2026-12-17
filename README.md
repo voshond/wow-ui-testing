@@ -159,6 +159,40 @@ Mock.Advance(2.5)
 - `wowmock/api.lua` is plain Lua 5.1 without ffi, so other Lua hosts can
   `dofile` it and check their own mocks against the same snapshot.
 
+### Aura buttons
+
+Blizzard's aura buttons (the `AuraButton` intrinsic and
+`CustomAuraButtonTemplate` with `AuraButtonSharedMixin` and
+`CustomAuraButtonSharedMixin`) are not loaded by default. A host that builds
+aura buttons loads their files from the pinned source after `Mock.Install()`:
+
+```lua
+local Blizzard = require("wowmock.blizzard")
+
+Blizzard.Load("Blizzard_PrivateAurasUI", { files = { "Shared/PrivateAurasTooltip.lua" } })
+Blizzard.Load("Blizzard_AuraContainer", { files = {
+	"Blizzard_AuraContainerShared.lua", "Blizzard_AuraContainerUtil.lua",
+	"Blizzard_AuraButton.lua", "Blizzard_AuraButton.xml",
+	"Blizzard_CustomAuraButton.lua", "Blizzard_CustomAuraButton.xml",
+} })
+```
+
+- `CreateFrame("AuraButton", nil, parent, "CustomAuraButtonTemplate")` then
+  runs Blizzard's code for `SetIcon`, `SetDurationCooldown`,
+  `SetTooltipAnchorPoint` and the rest of the mixins. The methods an addon
+  may call run untainted, like the client's secure delegates.
+- `button:SetAuraInstance(unit, auraData)` assigns an aura (`auraType =
+  AuraContainerAuraDataType.Aura`, `icon`, `duration`, `expirationTime`): the
+  icon texture gets the aura's icon, the cooldown its duration, and the proof
+  draws both. Without an aura the button hides, as in the client.
+- A native aura container (`CustomAuraContainerTemplate`) makes its buttons
+  from the template once it is loaded. The container stays the mock's own: it
+  assigns no auras to its buttons, and its stand-ins for the dispel, count
+  and duration text methods stay on top of Blizzard's.
+- The mock opens no pandemic windows
+  (`C_UnitAuras.GetRefreshCarryOverDuration` returns nil) and has no aura
+  tooltip yet: hovering a button with an aura raises an error.
+
 ### Game state
 
 `wowmock/state.lua` (`Mock.State`) sets units, health, power, absorbs, auras,
