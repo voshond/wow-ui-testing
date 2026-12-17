@@ -178,16 +178,31 @@ local function Wrapped(key)
 	return wrapper
 end
 
+-- Whether every template in a comma-separated list, and every template those
+-- inherit, was built from XML the mock loaded (Mock.xmlTemplates).
+local function XmlTemplates(list)
+	for part in list:gmatch("[^,%s]+") do
+		local xml = Mock.xmlTemplates[part]
+		if not (xml and Mock.templates[part] == xml.build and XmlTemplates(xml.inherits)) then return false end
+	end
+	return true
+end
+
 -- Whether a modelled object has the method `key`, as the client answers a
 -- read: documented for its type, or a Lua mixin method its template brings.
--- Unmodelled mock objects have every method.
+-- Templates built from loaded XML copy their mixins onto the frame, so a
+-- mixin method read that reaches here is one none of them defines. Other
+-- templates may bring any Blizzard mixin method. Unmodelled mock objects
+-- have every method.
 local function HasMethod(obj, key)
 	if Mock.HELPERS[key] then return true end
 	local objectType = rawget(obj, "__type")
 	local def, modelled = API.Method(objectType, key)
 	if def or not modelled then return true end
-	local templated = (rawget(obj, "__state") or {}).template or INTRINSIC_MIXINS[objectType]
-	return templated and API.LuaMethod(key) ~= nil
+	if INTRINSIC_MIXINS[objectType] then return API.LuaMethod(key) ~= nil end
+	local template = (rawget(obj, "__state") or {}).template
+	if not template or XmlTemplates(template) then return false end
+	return API.LuaMethod(key) ~= nil
 end
 
 ObjectMT.__index = function(obj, key)
@@ -1631,6 +1646,8 @@ function Mock.Advance(seconds, step)
 end
 
 Mock.templates = {}
+-- Templates XML defined, by name: { build = its Mock.templates builder, inherits = its inherits list }.
+Mock.xmlTemplates = {}
 
 -- Builds the inherited templates of a comma-separated `template` list that
 -- Mock.templates knows into `frame`, in order; true when there was one.
@@ -1821,6 +1838,7 @@ function Mock.Install()
 	-- Frame templates by name (XML virtual frames, or a host's Lua builders):
 	-- function(frame) building the template's content into `frame`.
 	Mock.templates = {}
+	Mock.xmlTemplates = {}
 	for _, extension in ipairs(extensions) do
 		for _, name in ipairs(extension.globals or {}) do _G[name] = nil end
 	end
