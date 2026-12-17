@@ -15,23 +15,14 @@ with --scan and --output.
   python3 -B scripts/global_tables.py --update          download the build's exports and repin their checksums
   python3 -B scripts/global_tables.py --fetch --scan 'MyAddon/**/*.lua' 'MyAddon/**/*.xml' --output tests/globals.lua
 """
-from pathlib import Path
 import re
 
-from client_exports import ROOT, check_pin, parse_arguments, pinned_source, pinned_tables, run, source_files, write_output
+from client_exports import ROOT, blizzard_scan, check_pin, parse_arguments, pinned_source, pinned_tables, run, source_files, write_output
 
 
 CACHE = ROOT / ".client-source/global-exports"
 KEY = "globalExports"
 LIB_SCAN = ("wowmock/**/*.lua", "spec/fixtures/**/*.lua", "spec/fixtures/**/*.xml")
-# The Blizzard addons the mock loads by default or on request
-# (docs/research/blizzard-templates.md, Recommendation).
-BLIZZARD_ADDONS = (
-    "Blizzard_SharedXMLBase", "Blizzard_SharedXML", "Blizzard_Menu", "Blizzard_Colors", "Blizzard_Fonts_Shared",
-    "Blizzard_Narration", "Blizzard_HelpPlate", "Blizzard_ProjectConstants", "Blizzard_PrintHandler",
-    "Blizzard_LoadLocale", "Blizzard_SharedXMLGame", "Blizzard_UIPanelTemplates", "Blizzard_GameTooltip",
-    "Blizzard_Minimap",
-)
 TABLES = {
     "GlobalStrings": {"ID", "BaseTag", "TagText_lang", "Flags"},
     "GlobalColor": {"ID", "LuaConstantName", "Color"},
@@ -45,13 +36,6 @@ ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 def default_output(pin):
     return ROOT / f"clientdata/globals/{pin['flavor']}-{pin['build']}.lua"
-
-
-def blizzard_scan(source):
-    addons = source / "Interface/AddOns"
-    if not addons.is_dir():
-        raise ValueError(f"{addons} is missing: run bash scripts/update-client-source.sh --sync")
-    return tuple(f"{name}/**/*.{extension}" for name in BLIZZARD_ADDONS for extension in ("lua", "xml")), addons
 
 
 def string_uses(scans):
@@ -97,10 +81,7 @@ def lua_globals(strings, colors, build):
 
 
 def main():
-    def options(parser):
-        parser.add_argument("--source", type=Path, help="the wow-ui-source checkout (default: .client-source/<flavor>)")
-
-    args = parse_arguments(CACHE, "host Lua and XML files (globs, from --root) whose global strings to keep", options)
+    args = parse_arguments(CACHE, "host Lua and XML files (globs, from --root) whose global strings to keep")
     pin = pinned_source(args.flavor)
     output = (args.output or default_output(pin)).resolve()
     if args.check_pin:
@@ -111,7 +92,7 @@ def main():
     if args.scan:
         scans = [(args.scan, args.root.resolve())]
     else:
-        scans = [(LIB_SCAN, ROOT), blizzard_scan((args.source or ROOT / f".client-source/{args.flavor}").resolve())]
+        scans = [(LIB_SCAN, ROOT), blizzard_scan(args)]
     strings = compile_strings(tables["GlobalStrings"], string_uses(scans))
     colors = compile_colors(tables["GlobalColor"])
     write_output(args, output, lua_globals(strings, colors, pin["build"]))
