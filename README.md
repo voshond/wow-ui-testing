@@ -591,6 +591,24 @@ so `MinimapCluster` has no Edit Mode methods.
 Regenerate a snapshot from a wow-ui-source checkout with
 `luajit scripts/api-snapshot.lua [source dir] [output]`.
 
+## Addons on the library
+
+These addons pin wow-ui-testing in `.wut-version` and run their specs with
+`wowtest`. The pins as of 2026-12-18:
+
+| Addon | Repository | Pin | Notes |
+| --- | --- | --- | --- |
+| unit-frames | voshond/unit-frames | v0.7.3 | the reference setup: specs, render CLI, proofs |
+| frames-ui-lib | voshond/frames-ui-lib | v0.7.3 | the FramesUI library and its gallery proofs |
+| Account Manager | voshond/AccountManager | v0.7.3 | Blizzard's TradeFrame on request |
+| Socialite | voshond/Socialite | v0.7.3 | Titan Panel pinned as a third-party addon |
+| MagicMap | voshond/MagicMap | v0.1.8 | still on its own simulator; moving to the mock |
+| Golddigger | voshond/Golddigger | none | own runner; moving to the mock |
+| StateStrip | voshond/StateStrip | none | joins later |
+
+Bartender4 and TradeSkillMaster are forks that merge upstream and stay
+outside the library.
+
 ## Adopting in an addon
 
 1. Copy `scripts/fetch-wut.sh` into the addon repo and pin the library:
