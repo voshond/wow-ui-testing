@@ -876,6 +876,9 @@ function Methods:RemoveMaskTexture(mask)
 end
 function Methods:GetNumMaskTextures() return #(self.__state.masks or {}) end
 function Methods:GetMaskTexture(index) return (self.__state.masks or {})[index] end
+-- The Minimap's mask file: it shapes the map the client draws, not the
+-- Minimap's child frames. The client has no getter.
+function Methods:SetMaskTexture(file) self.__state.maskTexture = file end
 function Methods:SetVertexColor(r, g, b, a)
 	self.__state.vertexColor = { r, g, b, a }
 	self.__state.gradient = nil
@@ -2054,7 +2057,7 @@ function Mock.Install()
 	_G.C_UIColor = { GetColors = ClientData.Colors }
 	_G.WorldFrame = NewObject("Frame", nil, "WorldFrame")
 	_G.UIParent = NewObject("Frame", nil, "UIParent")
-	_G.Minimap = NewObject("Frame", UIParent, "Minimap")
+	_G.Minimap = NewObject("Minimap", UIParent, "Minimap")
 	Minimap:SetSize(140, 140)
 	_G.UISpecialFrames = {}
 	_G.SlashCmdList = {}

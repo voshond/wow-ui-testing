@@ -144,6 +144,7 @@ the adapter's job.
 | `Line(r)` *(optional)* | nil, or for lines `{ startPoint, endPoint, thickness }`: each end `{ point, relativeTo, x, y }` (`relativeTo` nil for the parent) or nil while unset; `thickness` in the line's units, 1 by default |
 | `Transform(r)` *(optional)* | nil, or the animations playing on `r` as `{ x, y, scaleX, scaleY, origin, rotation, rotationOrigin }`: translation in `r`'s units, scale around `origin` (`{ point, x, y }`, the centre when nil), and `rotation` in radians (counterclockwise) around `rotationOrigin`. Translation and scale move the rects of `r` and its children; rotation turns the quad of `r` itself when it is a texture or line |
 | `Model(r)` *(optional)* | nil, or for model frames (`Scene.MODEL_TYPES`) `{ unit, file, displayId, creatureId, zoom, modelAlpha, desaturation }`; all sources nil once cleared |
+| `Minimap(r)` *(optional)* | nil, or for `Minimap` frames `{ mask }`: the file its map draws through (`SetMaskTexture`, else `Scene.MINIMAP_MASK`) |
 | `Cooldown(r)` *(optional)* | nil, or for `Cooldown` frames `{ start, duration, modRate, now, reverse, drawSwipe, drawEdge, swipeColor, swipeTexture, edgeTexture, edgeColor, edgeScale, hideCountdownNumbers, countdownFont }`: `start`, `duration` and `now` in seconds on the host clock (`now` the time the cooldown shows: the clock's, or the time it paused); `swipeColor` and `edgeColor` `{ r, g, b, a }` or nil; `swipeTexture` and `edgeTexture` file paths or nil; `countdownFont` `{ file, size, flags }` or nil for the default |
 
 `wowproof.scene` validates adapters and lists the strata and draw-layer order.
@@ -201,6 +202,10 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
   swipe texture, clipped to the frame. The edge is the edge texture on a frame-sized quad turned to the
   hand (the classic `Interface\Cooldown\edge` when its art is missing, else a thin gold line). The countdown number (`12`, `3m`, `2h`, `1d`, rounded up)
   draws centred in the countdown font. A finished, cleared or zero-length cooldown draws nothing.
+- **Minimap,** masked on the quad backend only: from the adapter's `Minimap(r)`, the map is one
+  plain colour (`Paint.MINIMAP_COLOR`) through the mask file. It is round for the client's round
+  masks (`TempPortraitAlphaMask`, `Textures\MinimapMask` by default) and square for a solid file
+  (`Interface\Buttons\WHITE8X8`). Like the client, the mask leaves the Minimap's child frames whole.
 - **Sliders and edit boxes:** a slider's thumb texture at its value, and an edit box's text inside
   its text insets, left-justified, one line centred or a multi-line box from the top.
 - **Status bars and text:** status bar fills by value, with the texture cropped like the client (reverse, vertical, rotated, `CENTER`), and font strings with justification, outline, shadow, wrapping, "..." truncation and the escapes `|c`, `|cnNAME:`, `|r`, `|n`, `||`, `|4singular:plural;`, `|H` links, `|K` strings and `|T`/`|A` icons (the SVG backend draws one line per string, without "...", shadow or stroke).

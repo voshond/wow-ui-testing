@@ -8,6 +8,8 @@ local Paint = {}
 local DEFAULT_BAR_COLOR = { 0.2, 0.7, 0.3, 1 }
 local DEFAULT_TEXT_COLOR = { 1, 1, 1, 1 }
 local PLACEHOLDER_COLOR = { 0.42, 0.45, 0.5, 0.25 }
+-- A Minimap's map: the client draws terrain, the renderer one plain colour.
+local MINIMAP_COLOR = { 0.33, 0.38, 0.27, 1 }
 
 local function Number(value)
 	if math.abs(value) < 0.005 then return "0" end
@@ -493,37 +495,48 @@ function Context:DrawTexture(region, rect, alpha)
 	local bar = self.adapter.FillOf and self.adapter.FillOf(region)
 	if bar then copy.texCoords, copy.fillCoords = nil, select(2, self.layout:FillRect(bar)) end
 	texture = copy
-	local masked = self:PushMasks(region)
+	local masked = self:PushMasks(self:Masks(region))
 	self:PaintTexture(texture, rect, alpha, corners)
 	if masked then self:PopMasks() end
 end
 
--- The masks on a texture region, each { rect, image, coords, shape, alpha,
--- wrapH, wrapV }, or nil for none. `image` and `coords` are nil for a mask
+-- One mask { rect, image, coords, shape, alpha, wrapH, wrapV } from a mask
+-- texture's rect and texture. `image` and `coords` are nil for a mask
 -- without art; `shape` ("ellipse" for the client's round mask files, else
 -- "rect") is what it draws then.
+function Context:Mask(rect, texture)
+	local image, coords
+	if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
+	return {
+		rect = rect,
+		image = image and image.width and image or nil,
+		coords = coords,
+		shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
+		alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
+		wrapH = texture.wrapH,
+		wrapV = texture.wrapV,
+	}
+end
+
+-- The masks on a texture region (see Context:Mask), or nil for none.
 function Context:Masks(region)
 	local list = self.adapter.Masks and self.adapter.Masks(region)
 	if not list or #list == 0 then return nil end
 	local masks = {}
 	for _, mask in ipairs(list) do
 		local rect = self.layout:Rect(mask)
-		local texture = self.adapter.Texture(mask) or {}
-		if rect then
-			local image, coords
-			if not texture.color and not Scene.IsSolidFile(texture.file) then image, coords = self:TextureImage(texture) end
-			masks[#masks + 1] = {
-				rect = rect,
-				image = image and image.width and image or nil,
-				coords = coords,
-				shape = Scene.IsCircleMaskFile(texture.file) and "ellipse" or "rect",
-				alpha = texture.color and Clamp(texture.color[4] or 1) or 1,
-				wrapH = texture.wrapH,
-				wrapV = texture.wrapV,
-			}
-		end
+		if rect then masks[#masks + 1] = self:Mask(rect, self.adapter.Texture(mask) or {}) end
 	end
 	return #masks > 0 and masks or nil
+end
+
+-- The map a Minimap frame shows, in MINIMAP_COLOR, through its mask file:
+-- round for the client's round masks, square for a solid file. Like the
+-- client, the mask shapes only the map, not the Minimap's child frames.
+function Context:DrawMinimap(info, rect, alpha)
+	local masked = self:PushMasks({ self:Mask(rect, { file = info.mask }) })
+	self:FillRect(rect, MINIMAP_COLOR, alpha)
+	if masked then self:PopMasks() end
 end
 
 -- Drawing primitives. Everything above them (paint order, clipping, texture
@@ -581,8 +594,9 @@ function Context:EndGroup()
 	self:Emit("</g>")
 end
 
--- Masks apply to what a texture draws until PopMasks. The SVG backend draws
--- no masks: PushMasks returns whether it pushed any.
+-- Masks (a list from Context:Masks, or nil) apply to what draws until
+-- PopMasks. The SVG backend draws no masks: PushMasks returns whether it
+-- pushed any.
 function Context:PushMasks()
 	return false
 end
@@ -965,6 +979,8 @@ function Paint.Render(options)
 			context:DrawModel(entry.region, entry.rect, entry.alpha)
 		elseif kind == "Cooldown" then
 			context:DrawCooldown(entry.region, entry.rect, entry.alpha)
+		elseif adapter.Minimap and adapter.Minimap(entry.region) then
+			context:DrawMinimap(adapter.Minimap(entry.region), entry.rect, entry.alpha)
 		elseif not adapter.FillOf and not Scene.IsRegion(adapter, entry.region) then
 			context:DrawBar(entry.region, entry.alpha)
 		end
@@ -992,5 +1008,6 @@ Paint.Intersect = Intersect
 Paint.Edges = Edges
 Paint.DEFAULT_TEXT_COLOR = DEFAULT_TEXT_COLOR
 Paint.PLACEHOLDER_COLOR = PLACEHOLDER_COLOR
+Paint.MINIMAP_COLOR = MINIMAP_COLOR
 
 return Paint
