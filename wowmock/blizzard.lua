@@ -223,9 +223,13 @@ local ENGINE = {
 		for i = 1, select("#", ...) do mapped[i] = fn((select(i, ...))) end
 		return unpack(mapped, 1, select("#", ...))
 	end,
-	-- Blizzard_ScriptErrors hands the client its error frame. The mock keeps
-	-- raising errors (geterrorhandler stays error), so specs see them.
-	seterrorhandler = function(handler) Mock.errorHandler = handler end,
+	-- Blizzard_ScriptErrors hands the client its error frame. Mock.errors is
+	-- the mock's error frame, so only an addon's handler is kept. The mock
+	-- keeps raising errors (geterrorhandler stays error), so specs see them,
+	-- and calls the handler only with Mock.collectErrors.
+	seterrorhandler = function(handler)
+		if not Mock.loadingBlizzard then Mock.errorHandler = handler end
+	end,
 }
 
 -- Each addon's private table (the `...` of its files), by folder, shared by

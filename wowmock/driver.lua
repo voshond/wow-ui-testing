@@ -3,9 +3,10 @@ Runs a driver script on the mocked client: steps apart by ";" or a new line,
 each acting like the client or a player and printing a short result.
 wowmock/cli.lua runs one from the shell (README, Driving an addon).
 
-A failing step prints its error and the run goes on. Errors the addon hands
-to geterrorhandler() are collected instead of raised, as the client shows
-them and carries on. Plain Lua 5.1: only tree and render load wowproof.
+A failing step prints its error and the run goes on. The run sets
+Mock.collectErrors: errors in scripts, timers and events, and errors the
+addon hands to geterrorhandler(), go to Mock.errors instead of raising, as
+the client shows them and carries on. Plain Lua 5.1: only tree and render load wowproof.
 ]]
 local Driver = {}
 
@@ -198,10 +199,10 @@ function STEPS.tree(run, words)
 	return #lines .. " lines", lines
 end
 
-function STEPS.errors(run)
+function STEPS.errors()
 	local lines = {}
-	for index, err in ipairs(run.errors) do lines[index] = (err:gsub("\n", "\n       ")) end
-	return #run.errors .. (#run.errors == 1 and " error" or " errors"), lines
+	for index, err in ipairs(Mock.errors) do lines[index] = (err:gsub("\n", "\n       ")) end
+	return #Mock.errors .. (#Mock.errors == 1 and " error" or " errors"), lines
 end
 
 function STEPS.render(run, words)
@@ -236,16 +237,14 @@ end
 -- number of steps run, of failed steps and the errors collected.
 function Driver.Run(options)
 	local print = options.print or print
-	local run = { ns = options.ns, frame = options.frame, errors = {} }
+	local run = { ns = options.ns, frame = options.frame }
 	run.Proof = function()
 		if not options.Proof then Refuse("tree and render need a proof section in the config") end
 		local proof = options.Proof()
 		run.Proof = function() return proof end
 		return proof
 	end
-	_G.geterrorhandler = function()
-		return function(err) run.errors[#run.errors + 1] = tostring(err) end
-	end
+	Mock.collectErrors = true
 	local steps, failed = Driver.Split(options.script), 0
 	for _, text in ipairs(steps) do
 		local chat = #Mock.messages
@@ -270,7 +269,7 @@ function Driver.Run(options)
 			print(string.format("  ok   %-36s %s", shown, result))
 		else
 			failed = failed + 1
-			run.errors[#run.errors + 1] = shown .. ": " .. tostring(result):match("^[^\n]*")
+			Mock.errors[#Mock.errors + 1] = shown .. ": " .. tostring(result):match("^[^\n]*")
 			print(string.format("  FAIL %s\n    %s", shown, tostring(result):gsub("\n", "\n    ")))
 		end
 		for i = chat + 1, #Mock.messages do
@@ -279,8 +278,8 @@ function Driver.Run(options)
 		end
 		for _, line in ipairs(lines or {}) do print("       " .. line) end
 	end
-	print(string.format("%d steps, %d failed, %d errors", #steps, failed, #run.errors))
-	return #steps, failed, run.errors
+	print(string.format("%d steps, %d failed, %d errors", #steps, failed, #Mock.errors))
+	return #steps, failed, Mock.errors
 end
 
 return Driver

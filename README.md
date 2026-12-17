@@ -127,6 +127,20 @@ Mock.Advance(2.5)
   `Mock.Advance(seconds[, step])` moves `GetTime()` forward in steps of 0.1
   seconds and runs the timers that came due, the `OnUpdate` scripts of
   visible frames and the animation groups of visible regions on each step.
+  Each step counts a frame in `Mock.frame`. `Mock.OnStep(fn)` runs
+  `fn(elapsed, frame)` at the end of every step, to check invariants on each
+  frame; it returns a function that removes the hook.
+- Errors raise by default, so a spec fails at the first one. With
+  `Mock.collectErrors = true` an error in a script, a timer or an `OnEvent`
+  goes to `Mock.errors` with its traceback and to the handler the addon set
+  with `seterrorhandler`, and the mock carries on, like the client.
+  `geterrorhandler()` then returns `Mock.ReportError`, which does the same.
+- `Mock.CountCalls()` counts widget method calls from zero and returns
+  `{ total, methods = { [name] = n }, widgets = { [widget] = n } }`.
+  `Mock.CountedClock(msPerCall)` (default 0.003 ms) adds that cost to
+  `debugprofilestop` for each widget call, so a perf budget reads the same on
+  every machine. `Mock.Install` resets the frame count, hooks, errors and
+  counters.
 - Animation groups play on that clock (`wowmock/animation.lua`): orders,
   start and end delays, smoothing, `REPEAT` and `BOUNCE`, reverse play,
   `Pause`, `Finish` and `SetToFinalAlpha`, with `OnPlay`, `OnUpdate`,
@@ -667,8 +681,9 @@ Steps are apart by `;` or a new line:
 
 - A failing step prints its error and traceback, and the run goes on.
 - What the addon prints shows under the step as `chat:` lines.
-- The CLI replaces `geterrorhandler()` with a collector: an error the addon
-  hands to it does not stop the step, and `errors` lists it.
+- The CLI sets `Mock.collectErrors`: an error in a script, timer or event,
+  or one the addon hands to `geterrorhandler()`, does not stop the step, and
+  `errors` lists it.
 - The command exits 1 when a step failed or an error was collected, and 2 on
   a usage or config error.
 
