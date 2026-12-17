@@ -24,10 +24,7 @@ plays or is paused.
 return function(Mock)
 	local Methods = Mock.Methods
 	local NewObject = Mock.NewObject
-
-	local function Record(self, name, ...)
-		self.__calls[#self.__calls + 1] = { name, ... }
-	end
+	local Record = Mock.Record
 
 	local function IsGroup(obj)
 		return rawget(obj, "__type") == "AnimationGroup"

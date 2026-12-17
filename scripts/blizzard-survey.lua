@@ -135,7 +135,7 @@ for _ in pairs(called) do calledCount = calledCount + 1 end
 -- Widget methods the mock recorded without implementing, by name.
 local recorded, recordedList = {}, {}
 for _, object in ipairs(Mock.objects or {}) do
-	for _, call in ipairs(rawget(object, "__calls") or {}) do
+	for _, call in ipairs(object.__calls or {}) do
 		if not recorded[call[1]] then recordedList[#recordedList + 1] = call[1] end
 		recorded[call[1]] = (recorded[call[1]] or 0) + 1
 	end

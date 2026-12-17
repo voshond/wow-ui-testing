@@ -29,7 +29,7 @@ return function(options)
 	end
 
 	local function LastCall(region, name)
-		local calls = rawget(region, "__calls") or {}
+		local calls = region.__calls or {}
 		for index = #calls, 1, -1 do
 			if calls[index][1] == name then return calls[index] end
 		end
@@ -158,7 +158,7 @@ return function(options)
 	if methods then
 		function adapter.Gaps(region)
 			local gaps = {}
-			for _, call in ipairs(rawget(region, "__calls") or {}) do
+			for _, call in ipairs(region.__calls or {}) do
 				local name = call[1]
 				if not methods[name] and not READ_FROM_CALLS[name] then gaps[#gaps + 1] = name end
 			end
@@ -255,7 +255,7 @@ return function(options)
 
 	-- SetDesaturated and SetDesaturation set the same strength: the last call wins.
 	local function Desaturation(region)
-		local calls = rawget(region, "__calls") or {}
+		local calls = region.__calls or {}
 		for index = #calls, 1, -1 do
 			local name, value = calls[index][1], Plain(calls[index][2])
 			if name == "SetDesaturated" then return value and 1 or 0 end
@@ -356,7 +356,7 @@ return function(options)
 		if not Scene.IsModel(adapter, region) then return nil end
 		local state = State(region)
 		local info = { zoom = 0, desaturation = 0 }
-		for _, call in ipairs(rawget(region, "__calls") or {}) do
+		for _, call in ipairs(region.__calls or {}) do
 			local name = call[1]
 			if name == "ClearModel" or MODEL_SOURCES[name] then
 				info.unit, info.file, info.displayId, info.creatureId = nil, nil, nil, nil
