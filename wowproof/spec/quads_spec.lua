@@ -66,6 +66,113 @@ describe("wowproof quads", function()
 		assert.same({ 191, 255, 128 }, { r, g, b })
 	end)
 
+	describe("shading", function()
+		local function Fill(color, fields)
+			fields = fields or {}
+			fields.color = color
+			return scene.Node("Texture", frame, { points = { { all = true } }, texture = fields })
+		end
+
+		local function Center(options)
+			local rgba, width = Rasterize.Render(Render(options), 1)
+			return { Pixel(rgba, width, 1, 1) }
+		end
+
+		it("adds ADD textures by their alpha", function()
+			Fill({ 0.5, 0.5, 0.5, 1 })
+			Fill({ 0.5, 0.5, 0.5, 0.5 }, { blend = "ADD" })
+			assert.same({ 191, 191, 191 }, Center())
+		end)
+
+		it("multiplies MOD textures into what is under them", function()
+			Fill({ 1, 0.5, 0.25, 1 })
+			Fill({ 0.5, 0.5, 0.5, 1 }, { blend = "MOD" })
+			assert.same({ 128, 64, 32 }, Center())
+		end)
+
+		it("draws ALPHAKEY textures opaque above the threshold and not at all below it", function()
+			local texture = Fill({ 1, 1, 1, 0.9 }, { blend = "ALPHAKEY" })
+			assert.same({ 255, 255, 255 }, Center())
+			texture.texture.color[4] = 0.75
+			assert.same({ 0, 0, 0 }, Center())
+			texture.texture.blend = nil
+			assert.same({ 191, 191, 191 }, Center())
+		end)
+
+		it("draws DISABLE textures opaque whatever their alpha", function()
+			Fill({ 1, 1, 1, 0.2 }, { blend = "DISABLE" })
+			assert.same({ 255, 255, 255 }, Center())
+		end)
+
+		it("greys a desaturated colour texture by luma", function()
+			local texture = Fill({ 1, 0, 0, 1 }, { desaturation = 1 })
+			assert.same({ 76, 76, 76 }, Center())
+			texture.texture.desaturation = 0.5
+			assert.same({ 166, 38, 38 }, Center())
+		end)
+
+		it("multiplies a colour texture by its gradient", function()
+			Fill({ 0.5, 0.5, 0.5, 1 }, { gradient = { orientation = "HORIZONTAL", from = { 1, 0, 0, 1 }, to = { 1, 0, 0, 1 } } })
+			assert.same({ 128, 0, 0 }, Center())
+		end)
+
+		local tool = require("wowproof.raster").ImageTool()
+		if tool then
+			local Raster = require("wowproof.raster")
+			local dir, png
+
+			before_each(function()
+				dir = io.popen("mktemp -d"):read("*l")
+				-- One texel, red at full and green at half.
+				png = Raster.RawToPng(string.char(255, 128, 0, 255), 1, 1, dir .. "/texel.png")
+			end)
+
+			after_each(function()
+				os.execute("rm -rf " .. Raster.Quote(dir))
+			end)
+
+			local function Image() return png, 1, 1 end
+
+			it("greys a desaturated file texture by luma", function()
+				scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Texel", desaturation = 1 } })
+				-- 0.299 * 1 + 0.587 * 128 / 255 = 0.5937
+				assert.same({ 151, 151, 151 }, Center({ image = Image }))
+			end)
+
+			it("multiplies a file texture by its gradient's corner colours", function()
+				local texture = scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Texel",
+					gradient = { orientation = "HORIZONTAL", from = { 0, 0, 0, 1 }, to = { 1, 1, 1, 1 } } } })
+				local result = Render({ image = Image })
+				assert.equals(1, #result.quads)
+				assert.equals(png, result.quads[1].image)
+				local rgba, width = Rasterize.Render(result, 1)
+				-- Pixel centres at 1/8 and 7/8 of the way: 255 * 0.125 and 128 * 0.875.
+				assert.same({ 32, 16, 0 }, { Pixel(rgba, width, 0, 0) })
+				assert.same({ 223, 112, 0 }, { Pixel(rgba, width, 3, 0) })
+				-- Vertical runs bottom to top: the top row at 3/4, the bottom row at 1/4.
+				texture.texture.gradient.orientation = "VERTICAL"
+				rgba, width = Rasterize.Render(Render({ image = Image }), 1)
+				assert.same({ 191, 96, 0 }, { Pixel(rgba, width, 0, 0) })
+				assert.same({ 64, 32, 0 }, { Pixel(rgba, width, 0, 1) })
+			end)
+
+			it("shares one gradient across nine-slice pieces", function()
+				frame.width = 8
+				local red = string.char(255, 0, 0, 255)
+				local strip = Raster.RawToPng(red:rep(3), 3, 1, dir .. "/strip.png")
+				scene.Node("Texture", frame, { points = { { all = true } }, texture = { file = "Strip", slice = { 1, 0, 1, 0 },
+					gradient = { orientation = "HORIZONTAL", from = { 0, 0, 0, 1 }, to = { 1, 1, 1, 1 } } } })
+				local result = Render({ image = function() return strip, 3, 1 end })
+				assert.equals(3, #result.quads)
+				local rgba, width = Rasterize.Render(result, 1)
+				-- Each pixel takes the gradient at its place in the whole texture: 1/16, 7/16 and 15/16.
+				assert.equals(16, (Pixel(rgba, width, 0, 0)))
+				assert.equals(112, (Pixel(rgba, width, 3, 0)))
+				assert.equals(239, (Pixel(rgba, width, 7, 0)))
+			end)
+		end
+	end)
+
 	it("clips quads to their clip rect", function()
 		frame.clips = true
 		scene.adapter.ClipsChildren = function(node) return node.clips == true end

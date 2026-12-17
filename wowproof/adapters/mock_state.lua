@@ -172,8 +172,20 @@ return function(options)
 		return State(region).layer, State(region).sublevel
 	end
 
+	-- SetDesaturated and SetDesaturation set the same strength: the last call wins.
+	local function Desaturation(region)
+		local calls = rawget(region, "__calls") or {}
+		for index = #calls, 1, -1 do
+			local name, value = calls[index][1], Plain(calls[index][2])
+			if name == "SetDesaturated" then return value and 1 or 0 end
+			if name == "SetDesaturation" then return value end
+		end
+		return 0
+	end
+
 	function adapter.Texture(region)
 		local state = State(region)
+		local desaturation = Desaturation(region)
 		local gradient
 		if state.gradient then
 			gradient = { orientation = state.gradient[1], from = Color(state.gradient[2]), to = Color(state.gradient[3]) }
@@ -191,6 +203,8 @@ return function(options)
 			atlas = atlas,
 			gradient = gradient,
 			blend = state.blendMode,
+			desaturated = desaturation > 0,
+			desaturation = desaturation,
 			slice = state.sliceMargins,
 			texCoords = TexCoords(state.texCoords),
 			wrapH = state.wrapH,
