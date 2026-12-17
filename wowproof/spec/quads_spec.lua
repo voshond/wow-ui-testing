@@ -495,6 +495,129 @@ describe("wowproof quads", function()
 		end)
 	end)
 
+	describe("cooldowns", function()
+		local cooldown
+
+		-- A 16 by 16 cooldown 1 second into 4 (25%), its swipe only, over white
+		-- unless `bare`.
+		before_each(function()
+			frame.width, frame.height = 16, 16
+			scene.adapter.Cooldown = function(node) return node.cooldown end
+		end)
+
+		local function Build(fields, bare)
+			if not bare then scene.Node("Texture", frame, { points = { { all = true } }, texture = { color = { 1, 1, 1, 1 } } }) end
+			local state = { start = 10, duration = 4, now = 11, drawSwipe = true, hideCountdownNumbers = true }
+			for key, value in pairs(fields or {}) do state[key] = value end
+			cooldown = scene.Node("Cooldown", frame, { points = { { all = true } }, level = 1, cooldown = state })
+			return state
+		end
+
+		local function Shades(options)
+			local rgba, width = Rasterize.Render(Render(options), 1)
+			-- Top right, bottom right, bottom left and top left quarters.
+			local shades = {}
+			for index, point in ipairs({ { 12, 4 }, { 12, 12 }, { 4, 12 }, { 4, 4 } }) do
+				shades[index] = (Pixel(rgba, width, point[1], point[2]))
+			end
+			return shades
+		end
+
+		-- White under CooldownFrameTemplate's black at 0.64.
+		local DARK = 92
+
+		it("darkens the remaining 75% clockwise from the hand at 3 o'clock", function()
+			Build()
+			assert.same({ 255, DARK, DARK, DARK }, Shades())
+		end)
+
+		it("darkens the elapsed 25% with SetReverse", function()
+			Build({ reverse = true })
+			assert.same({ DARK, 255, 255, 255 }, Shades())
+		end)
+
+		it("draws no swipe without SetDrawSwipe and the swipe colour with SetSwipeColor", function()
+			local state = Build({ drawSwipe = false })
+			assert.same({ 255, 255, 255, 255 }, Shades())
+			state.drawSwipe, state.swipeColor = true, { 1, 0, 0, 1 }
+			local rgba, width = Rasterize.Render(Render(), 1)
+			assert.same({ 255, 0, 0 }, { Pixel(rgba, width, 4, 12) })
+			assert.same({ 255, 255, 255 }, { Pixel(rgba, width, 12, 4) })
+		end)
+
+		it("draws nothing once finished, cleared or without a duration", function()
+			local state = Build()
+			for _, change in ipairs({ { now = 14 }, { now = 20 }, { start = false }, { duration = 0 } }) do
+				state.start, state.duration, state.now = 10, 4, 11
+				for key, value in pairs(change) do state[key] = value or nil end
+				state.hideCountdownNumbers = false
+				assert.equals(1, #Render({ fontFile = function() return "unused.ttf" end }).quads)
+			end
+		end)
+
+		it("stretches the swipe texture over the frame, tinted by the swipe colour", function()
+			Build({ swipeTexture = "Swipe", swipeColor = { 1, 0, 0, 0.5 } }, true)
+			local quads = Render({ image = function() return "swipe.png", 16, 16 end }).quads
+			assert.is_true(#quads > 1)
+			for _, quad in ipairs(quads) do
+				assert.equals("swipe.png", quad.image)
+				assert.same({ 0.5, 0.5 }, { quad.uv[1], quad.uv[2] })
+				assert.same({ 1, 0, 0, 0.5 }, quad.colors[1])
+				assert.same({ 0, 0, 16, 16 }, { quad.clip.left, quad.clip.top, quad.clip.width, quad.clip.height })
+			end
+		end)
+
+		it("turns the edge texture's frame-sized quad to the hand with SetDrawEdge", function()
+			local state = Build({ drawSwipe = false, drawEdge = true, edgeTexture = "Edge", edgeScale = 1.5 }, true)
+			local quads = Render({ image = function() return "edge.png", 16, 16 end }).quads
+			assert.equals(1, #quads)
+			assert.equals("edge.png", quads[1].image)
+			-- A quarter turn clockwise: the upper left corner goes to the upper right.
+			local expected = { 20, -4, -4, -4, 20, 20, -4, 20 }
+			for index, value in ipairs(expected) do assert.is_true(math.abs(quads[1].pos[index] - value) < 1e-9) end
+			state.drawEdge = false
+			assert.equals(0, #Render({ image = function() return "edge.png", 16, 16 end }).quads)
+		end)
+
+		it("draws a gold line from the centre to the hand without the edge art", function()
+			Build({ drawSwipe = false, drawEdge = true }, true)
+			local rgba, width = Rasterize.Render(Render(), 1)
+			assert.same({ 128, 108, 51 }, { Pixel(rgba, width, 12, 8) })
+			assert.same({ 0, 0, 0 }, { Pixel(rgba, width, 4, 8) })
+			assert.same({ 0, 0, 0 }, { Pixel(rgba, width, 8, 4) })
+		end)
+
+		it("counts down in seconds, then minutes, hours and days, rounded up", function()
+			assert.same({ "1", "3", "60", "2m", "60m", "2h", "2d" }, {
+				Quads.Countdown(0.2), Quads.Countdown(2.5), Quads.Countdown(59.5), Quads.Countdown(90),
+				Quads.Countdown(3599), Quads.Countdown(3700), Quads.Countdown(90000),
+			})
+		end)
+
+		local font = SystemFont()
+		if font then
+			it("draws the countdown number centred unless SetHideCountdownNumbers", function()
+				local state = Build({ hideCountdownNumbers = false }, true)
+				local function Glyphs()
+					local glyphs = {}
+					for _, quad in ipairs(Render({ fontFile = function() return font end }).quads) do
+						if quad.glyph then glyphs[#glyphs + 1] = quad end
+					end
+					return glyphs
+				end
+				-- "3", its outline under it.
+				local glyphs = Glyphs()
+				assert.equals(2, #glyphs)
+				assert.same({ 0, 0, 0, 1 }, glyphs[1].colors[1])
+				assert.same({ 1, 1, 1, 1 }, glyphs[2].colors[1])
+				local middle = (glyphs[2].pos[1] + glyphs[2].pos[5]) / 2
+				assert.is_true(math.abs(middle - 8) < 1.5)
+				state.hideCountdownNumbers = true
+				assert.equals(0, #Glyphs())
+			end)
+		end
+	end)
+
 	local font = SystemFont()
 	if font then
 		it("measures text with the font's own advances and kerning", function()

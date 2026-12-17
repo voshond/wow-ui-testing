@@ -632,6 +632,9 @@ function Context:DrawModel(region, rect, alpha)
 	self:EndGroup()
 end
 
+-- The SVG backend draws no cooldowns; the quad backend does.
+function Context:DrawCooldown() end
+
 function Context:DrawBar(region, alpha)
 	local bar = self.adapter.Bar(region)
 	local fill = bar and self.layout:FillRect(region)
@@ -858,6 +861,8 @@ function Paint.Render(options)
 			context:DrawText(entry.region, entry.rect, entry.alpha)
 		elseif Scene.IsModel(adapter, entry.region) then
 			context:DrawModel(entry.region, entry.rect, entry.alpha)
+		elseif kind == "Cooldown" then
+			context:DrawCooldown(entry.region, entry.rect, entry.alpha)
 		elseif not adapter.FillOf and not Scene.IsRegion(adapter, entry.region) then
 			context:DrawBar(entry.region, entry.alpha)
 		end
