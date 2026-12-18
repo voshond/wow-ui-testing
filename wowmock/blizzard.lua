@@ -321,6 +321,8 @@ function Blizzard.LoadDefault()
 	if not Blizzard.loadDefault then return end
 	LoadPinned(function()
 		for _, name in ipairs(Blizzard.DEFAULT) do Blizzard.Load(name) end
+		-- UiMapPoint, which C_Map's waypoint functions take and return.
+		Blizzard.Load("Blizzard_ObjectAPI", { files = { "Mainline/UiMapPoint.lua" } })
 	end)
 	local show, loaded = StaticPopup_Show, false
 	_G.StaticPopup_Show = function(...)

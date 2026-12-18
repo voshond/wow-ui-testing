@@ -2623,7 +2623,8 @@ function Mock.Install()
 	-- plus the cost of the widget calls since Mock.CountedClock.
 	_G.debugprofilestop = function() return Mock.time * 1000 + countedMs end
 	_G.GetServerTime = function() return 1700000000 + math.floor(Mock.time) end
-	-- The server clock as a CalendarTime (UTC); day runs 06:00 to 18:00.
+	-- The server clock as a CalendarTime (UTC). wowmock/world.lua adds
+	-- IsDayTime from the game clock.
 	local function CalendarTime()
 		local date = os.date("!*t", GetServerTime())
 		return { year = date.year, month = date.month, monthDay = date.day, weekday = date.wday, hour = date.hour,
@@ -2632,10 +2633,6 @@ function Mock.Install()
 	_G.C_DateAndTime = {
 		GetCurrentCalendarTime = CalendarTime,
 		GetServerTimeLocal = function() return GetServerTime() end,
-		IsDayTime = function()
-			local hour = CalendarTime().hour
-			return hour >= 6 and hour < 18
-		end,
 	}
 	_G.GetLocale = function() return "enUS" end
 	_G.GetRealmName = function() return "TestRealm" end
@@ -2758,6 +2755,18 @@ function Mock.Install()
 	_G.IsInRaid = function() return Mock.inRaid == true end
 	_G.IsInGroup = function() return Mock.inParty == true or Mock.inRaid == true end
 	_G.GetNumGroupMembers = function() return Mock.groupSize or 0 end
+	-- The other members of the player's party, or of the player's raid subgroup.
+	_G.GetNumSubgroupMembers = function()
+		local size = Mock.groupSize or 0
+		if size == 0 then return 0 end
+		if not Mock.inRaid then return size - 1 end
+		local function Subgroup(index) return Mock.raidSubgroups[index] or math.ceil(index / 5) end
+		local count = 0
+		for index = 2, size do
+			if Subgroup(index) == Subgroup(1) then count = count + 1 end
+		end
+		return count
+	end
 	-- Members fill subgroups in order unless Mock.raidSubgroups[index] moves
 	-- them (wowmock/state.lua's GetRaidRosterInfo).
 	Mock.inRaid, Mock.inParty, Mock.groupSize, Mock.raidSubgroups = false, false, 0, {}

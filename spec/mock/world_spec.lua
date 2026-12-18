@@ -194,3 +194,154 @@ describe("wowmock world and map state", function()
 			"MAP_EXPLORATION_UPDATED", "QUESTLINE_UPDATE", "VIGNETTES_UPDATED" }, Seen())
 	end)
 end)
+
+describe("wowmock movement, waypoint, clock and character state", function()
+	local seen
+
+	local function Seen()
+		local events = seen
+		seen = {}
+		return events
+	end
+
+	before_each(function()
+		Mock.Install()
+		seen = {}
+		local frame = CreateFrame("Frame")
+		for _, event in ipairs({ "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "USER_WAYPOINT_UPDATED",
+			"SUPER_TRACKING_CHANGED", "SKILL_LINES_CHANGED", "CRITERIA_UPDATE" }) do
+			frame:RegisterEvent(event)
+		end
+		frame:SetScript("OnEvent", function(_, event) seen[#seen + 1] = event end)
+	end)
+
+	it("moves on the ground at the client's base speeds by default", function()
+		assert.same({ 0, 7, 7, 4.722222 }, { GetUnitSpeed("player") })
+		assert.is_false(IsFlying())
+		assert.is_false(IsFalling("player"))
+		assert.is_false(IsSwimming())
+		assert.is_false(UnitOnTaxi("player"))
+		State.SetSpeed(7)
+		assert.equals(7, (GetUnitSpeed("player")))
+		assert.same({ 0, 7, 7, 4.722222 }, { GetUnitSpeed("target") })
+	end)
+
+	it("sets flying, swimming, falling and taxi flights", function()
+		State.SetMovement({ flying = true, flightSpeed = 21 })
+		assert.is_true(IsFlying())
+		assert.is_true(IsFlying("player"))
+		assert.is_false(IsFlying("target"))
+		assert.equals(21, select(3, GetUnitSpeed("player")))
+		State.SetMovement({ flying = false, swimming = true, falling = true })
+		assert.same({ false, true, true }, { IsFlying(), IsSwimming(), IsFalling() })
+		assert.same({}, Seen())
+		State.SetMovement({ taxi = true })
+		assert.is_true(UnitOnTaxi("player"))
+		assert.same({ "PLAYER_CONTROL_LOST" }, Seen())
+		State.SetMovement({ taxi = false })
+		assert.same({ "PLAYER_CONTROL_GAINED" }, Seen())
+		assert.is_false(State.GetWorld().taxi)
+		assert.has_error(function() State.SetMovement({ mounted = true }) end)
+	end)
+
+	it("returns secret speeds under unit restrictions", function()
+		Mock.InstallUI()
+		assert.is_true(Mock.IsSecret((GetUnitSpeed("player"))))
+	end)
+
+	it("keeps one user waypoint and fires its updates", function()
+		assert.is_false(C_Map.CanSetUserWaypointOnMap(AZEROTH))
+		assert.is_true(C_Map.CanSetUserWaypointOnMap(ELWYNN))
+		assert.is_false(C_Map.CanSetUserWaypointOnMap(-1))
+		assert.is_false(C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(AZEROTH, 0.5, 0.5)))
+		assert.is_false(C_Map.HasUserWaypoint())
+		assert.is_nil(C_Map.GetUserWaypoint())
+		assert.same({}, Seen())
+
+		local point = UiMapPoint.CreateFromCoordinates(ELWYNN, GOLDSHIRE_ON_ELWYNN.x, GOLDSHIRE_ON_ELWYNN.y)
+		assert.is_true(C_Map.SetUserWaypoint(point))
+		assert.same({ "USER_WAYPOINT_UPDATED" }, Seen())
+		point.position.x = 0
+		local stored = C_Map.GetUserWaypoint()
+		assert.equals(ELWYNN, stored.uiMapID)
+		assert.near(GOLDSHIRE_ON_ELWYNN.x, stored.position.x, 1e-9)
+		assert.is_true(stored ~= C_Map.GetUserWaypoint())
+		-- Goldshire on the continent's map, where the player standing there is.
+		State.SetPosition(0, GOLDSHIRE.y, GOLDSHIRE.x)
+		local onContinent = C_Map.GetUserWaypointPositionForMap(EASTERN_KINGDOMS)
+		local player = C_Map.GetPlayerMapPosition(EASTERN_KINGDOMS, "player")
+		assert.near(player.x, onContinent.x, 1e-3)
+		assert.near(player.y, onContinent.y, 1e-3)
+		assert.is_nil(C_Map.GetUserWaypointPositionForMap(KALIMDOR))
+
+		C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+		Seen()
+		C_Map.ClearUserWaypoint()
+		assert.same({ "SUPER_TRACKING_CHANGED", "USER_WAYPOINT_UPDATED" }, Seen())
+		assert.is_false(C_Map.HasUserWaypoint())
+		C_Map.ClearUserWaypoint()
+		assert.same({}, Seen())
+	end)
+
+	it("answers map level ranges and dungeon entrances", function()
+		assert.same({ 0, 0, 0, 0 }, { C_Map.GetMapLevels(ELWYNN) })
+		State.SetMapLevels(ELWYNN, 1, 10)
+		assert.same({ 1, 10 }, { C_Map.GetMapLevels(ELWYNN) })
+		State.SetDungeonEntrances(WESTFALL, { { journalInstanceID = 63, name = "Deadmines", areaPoiID = 1,
+			description = "A dungeon", position = { x = 0.42, y = 0.72 }, atlasName = "Dungeon" } })
+		local entrances = C_EncounterJournal.GetDungeonEntrancesForMap(WESTFALL)
+		assert.equals("Deadmines", entrances[1].name)
+		assert.near(0.42, entrances[1].position.x, 1e-9)
+		assert.is_true(entrances[1] ~= C_EncounterJournal.GetDungeonEntrancesForMap(WESTFALL)[1])
+		assert.same({}, C_EncounterJournal.GetDungeonEntrancesForMap(ELWYNN))
+	end)
+
+	it("runs the game clock from the time a scenario sets", function()
+		State.SetGameTime(5, 59)
+		assert.same({ 5, 59 }, { GetGameTime() })
+		assert.is_false(C_DateAndTime.IsDayTime())
+		Mock.Advance(60)
+		assert.same({ 6, 0 }, { GetGameTime() })
+		assert.is_true(C_DateAndTime.IsDayTime())
+		State.SetGameTime(23, 59)
+		Mock.Advance(120)
+		assert.same({ 0, 1 }, { GetGameTime() })
+	end)
+
+	it("lists professions in GetProfessions' slots", function()
+		assert.same({}, { GetProfessions() })
+		State.SetProfessions({
+			{ name = "Cooking", kind = "cooking", rank = 75, maxRank = 150, skillLine = 185 },
+			{ name = "Herbalism", rank = 120, maxRank = 150, skillLine = 182, rankModifier = 15 },
+			{ name = "Mining", rank = 1, maxRank = 75, skillLine = 186 },
+			{ name = "Fishing", kind = "fishing", rank = 10, maxRank = 75, skillLine = 356 },
+		})
+		assert.same({ "SKILL_LINES_CHANGED" }, Seen())
+		local prof1, prof2, archaeology, fishing, cooking = GetProfessions()
+		assert.same({ 2, 3, nil, 4, 1 }, { prof1, prof2, archaeology, fishing, cooking })
+		local name, icon, rank, maxRank, _, _, skillLine, modifier = GetProfessionInfo(2)
+		assert.same({ "Herbalism", 136246, 120, 150, 182, 15 }, { name, icon, rank, maxRank, skillLine, modifier })
+		assert.is_nil(GetProfessionInfo(9))
+		assert.has_error(function() State.SetProfessions({ { name = "X", kind = "alchemy" } }) end)
+	end)
+
+	it("answers achievement criteria", function()
+		assert.equals(0, GetAchievementNumCriteria(6))
+		State.SetAchievementCriteria(6, { { criteriaString = "Reach level 10", quantity = 7, reqQuantity = 10, criteriaID = 1 } })
+		assert.same({ "CRITERIA_UPDATE" }, Seen())
+		assert.equals(1, GetAchievementNumCriteria(6))
+		local text, _, completed, quantity, required, _, _, _, quantityString, criteriaID = GetAchievementCriteriaInfo(6, 1)
+		assert.same({ "Reach level 10", false, 7, 10, "7", 1 }, { text, completed, quantity, required, quantityString, criteriaID })
+		assert.is_nil(GetAchievementCriteriaInfo(6, 2))
+	end)
+
+	it("counts the player's subgroup members", function()
+		assert.equals(0, GetNumSubgroupMembers())
+		State.Preset("party")
+		assert.equals(4, GetNumSubgroupMembers())
+		State.Preset("raid")
+		assert.equals(4, GetNumSubgroupMembers())
+		State.SetGroup({ raid = true, members = { { name = "A", subgroup = 1 }, { name = "B", subgroup = 2 } } })
+		assert.equals(1, GetNumSubgroupMembers())
+	end)
+end)
