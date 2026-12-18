@@ -234,6 +234,14 @@ Mock.Advance(2.5)
   addon carries on, so a spec sees the state a player sees. Set
   `Mock.raiseBlockedCalls = true` to raise an error instead, which stops a
   spec at the first blocked call. `Mock.Install` resets both.
+- Blizzard's code is secure, as in the client: its files load in
+  `Mock.RunUntainted`, and a handler that secure code sets (`SetScript`,
+  `HookScript`, Blizzard's XML scripts, `C_Timer` callbacks) runs untainted
+  whoever triggers it. An addon's `hooksecurefunc` hook runs tainted, even
+  when Blizzard's code calls the hooked function. `issecurevalue` is a
+  stand-in: the mock taints code, not values, so it answers `issecure()`.
+  `C_RestrictedActions.IsAddOnRestrictionActive` is true for the combat
+  restriction in combat lockdown.
 - `Mock.CountCalls()` counts widget method calls from zero and returns
   `{ total, methods = { [name] = n }, widgets = { [widget] = n } }`.
   `Mock.CountedClock(msPerCall)` (default 0.003 ms) adds that cost to
@@ -285,18 +293,26 @@ Mock.Advance(2.5)
   `OnClick`; drags move frames that `StartMoving`. `Mock.Slash("/cmd args")`
   runs a `SlashCmdList` handler, and `Mock.Press(key)` runs the key's binding
   (`SetBinding`, an addon's `Bindings.xml`, `CLICK <button>:<mouse button>`);
-  Escape closes the shown `UISpecialFrames`.
+  Escape closes the shown `UISpecialFrames`. `SetOverrideBinding`,
+  `SetOverrideBindingClick` and `ClearOverrideBindings` keep overrides per
+  owner (`Mock.overrideBindings`); they win over the key's binding, a
+  priority one over the others, else the latest.
 - `GetEffectiveScale` multiplies the scales up the parent chain and stops at
   a region with `SetIgnoreParentScale(true)`. `SetAtlas(name, true)` takes
   the size and tiling of the atlas `C_Texture.GetAtlasInfo` gives. It
   answers from the pinned atlas table (see Client data), case-insensitively;
   `Mock.atlasInfo[name] = { width, height, tilesH, tilesV }` overrides an atlas.
 - Font strings measure their text with `wowproof.text`, the measurer the
-  proof draws with: `GetStringWidth`, `GetUnboundedStringWidth`,
+  proof draws with (text that fits its width at the UI scale also fits when
+  drawn at the device scale, so `SetWidth(GetUnboundedStringWidth())` never
+  cuts it): `GetStringWidth`, `GetUnboundedStringWidth`,
   `GetWrappedWidth`, `GetStringHeight`, `GetNumLines` and `IsTruncated` come
   from the real font file, wrapped at the set width, `SetWordWrap`,
   `SetNonSpaceWrap`, `SetMaxLines` and `SetSpacing`. `SetShadowOffset` and
-  `SetShadowColor` (and their getters) fall back to the font object's; the
+  `SetShadowColor` (and their getters) fall back to the font object's. A
+  font string or font object without its own font takes the font of the
+  object it inherits (`SetFontObject`, XML `inherits`, up the chain), and an
+  XML `<FontFamily>` is a font object with its roman member's font. The
   `GameFont` set has the client's 1, -1 black shadow. `Fonts\` paths resolve
   to the client's own files through `wowproof.sources.game_fonts`, fetched
   once into `.proof-art/fonts-<build>/` (`WOWPROOF_FONTS_FETCH=0` keeps it to

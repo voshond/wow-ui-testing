@@ -151,9 +151,10 @@ local function Listed(path, files)
 	return false
 end
 
+-- Like the client, Blizzard's files load as secure code (Mock.RunUntainted).
 local function LoadOne(path, name, ns, report)
-	if not report then return Loader.LoadFile(path, name, ns) end
-	local ok, err = pcall(Loader.LoadFile, path, name, ns)
+	if not report then return Mock.RunUntainted(Loader.LoadFile, path, name, ns) end
+	local ok, err = pcall(Mock.RunUntainted, Loader.LoadFile, path, name, ns)
 	if not ok then report[#report + 1] = { addon = name, file = path, error = tostring(err) } end
 end
 

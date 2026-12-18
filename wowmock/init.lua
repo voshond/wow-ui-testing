@@ -182,10 +182,23 @@ function Mock.ReportError(err) Report(err, tostring(err)) end
 -- Calls fn(...) as the client calls a script, timer or event handler: with
 -- Mock.collectErrors an error goes to Mock.errors with its traceback and the
 -- handler, and the caller carries on. Without it, errors raise as before.
+-- Handlers Blizzard's code set (Mock.MarkSecure): they run untainted for any
+-- caller, as the client runs its own secure handlers.
+local secureFns = setmetatable({}, { __mode = "k" })
+function Mock.MarkSecure(fn)
+	if type(fn) == "function" then secureFns[fn] = true end
+	return fn
+end
+function Mock.IsSecureHandler(fn) return secureFns[fn] == true end
+local function Call(fn, ...)
+	if secureFns[fn] and untainted == 0 then return Mock.RunUntainted(fn, ...) end
+	return fn(...)
+end
+
 local function Dispatch(fn, ...)
-	if not Mock.collectErrors then return fn(...) end
+	if not Mock.collectErrors then return Call(fn, ...) end
 	local count, args = select("#", ...), { ... }
-	local results = { xpcall(function() return fn(unpack(args, 1, count)) end, function(err)
+	local results = { xpcall(function() return Call(fn, unpack(args, 1, count)) end, function(err)
 		Report(err, debug.traceback(tostring(err), 2))
 	end) }
 	if results[1] then return unpack(results, 2, table.maxn(results)) end
@@ -530,7 +543,9 @@ end
 function Methods:GetRotation() return self.__state.rotation or 0, self.__state.rotationPoint end
 function Methods:GetFrameRef(label) return self.__state.frameRefs and self.__state.frameRefs[label] end
 
+-- A handler untainted code sets is secure (Mock.MarkSecure).
 function Methods:SetScript(name, fn)
+	if untainted > 0 then Mock.MarkSecure(fn) end
 	self.__state.scripts[name] = fn
 end
 function Methods:GetScript(name) return self.__state.scripts[name] end
@@ -539,12 +554,15 @@ function Methods:GetScript(name) return self.__state.scripts[name] end
 function Methods:HasScript(name) return type(name) == "string" and name:match("^On%u") ~= nil end
 function Methods:HookScript(name, fn)
 	local previous = self.__state.scripts[name]
-	self.__state.scripts[name] = function(...)
+	-- The hooked handler keeps its own taint; the hook runs as its hooker's.
+	local hook = function(...)
 		if previous then
-			previous(...)
+			Call(previous, ...)
 		end
 		fn(...)
 	end
+	if untainted > 0 then Mock.MarkSecure(hook) end
+	self.__state.scripts[name] = hook
 end
 -- An intrinsic's handlers with intrinsicOrder (wowmock/xml.lua) run before
 -- or after the frame's own, which SetScript doesn't replace.
@@ -1282,8 +1300,20 @@ function Methods:SetVertTile(tile) self.__state.vertTile = tile == true end
 function Methods:GetVertTile() return self.__state.vertTile == true end
 
 -- FontString
+-- A region's or font object's own font, else the one of the font object it
+-- inherits (SetFontObject, XML inherits), followed up the chain.
+local function InheritedFont(region)
+	local seen = {}
+	while type(region) == "table" and rawget(region, "__state") and not seen[region] do
+		seen[region] = true
+		local font = region.__state.font
+		if font and font[1] then return font end
+		region = region.__state.fontObject
+		if type(region) == "string" then region = rawget(_G, region) end
+	end
+end
 function Methods:GetFont()
-	return unpack(self.__state.font or {})
+	return unpack(InheritedFont(self) or {})
 end
 
 function Methods:SetFont(path, size, flags)
@@ -1365,11 +1395,7 @@ local function TextMeasurer()
 end
 
 local function Font(region)
-	local font = region.__state.font
-	if font and font[1] then return font end
-	local object = region.__state.fontObject
-	if type(object) == "string" then object = rawget(_G, object) end
-	return type(object) == "table" and rawget(object, "__state") and object.__state.font or {}
+	return InheritedFont(region) or {}
 end
 local function FontSize(region)
 	return Font(region)[2] or 12
@@ -1981,15 +2007,18 @@ local function StrSplit(delimiters, text, pieces)
 end
 
 -- hooksecurefunc([owner,] name, hook): `hook` runs after the original with
--- the same arguments; callers still get the original's results.
+-- the same arguments; callers still get the original's results. Like the
+-- client, the hook runs with the taint of the code that set it: an addon's
+-- hook stays tainted when secure code calls the function.
 local function HookSecureFunc(owner, name, hook)
 	if type(owner) == "string" then owner, name, hook = _G, owner, name end
 	local original = owner[name]
 	assert(type(original) == "function", "hooksecurefunc: " .. tostring(name) .. " is not a function")
+	local tainted = untainted == 0
 	local function Pack(...) return { n = select("#", ...), ... } end
 	owner[name] = function(...)
 		local results = Pack(original(...))
-		hook(...)
+		if tainted then Mock.RunTainted(hook, ...) else hook(...) end
 		return unpack(results, 1, results.n)
 	end
 end
@@ -2207,7 +2236,10 @@ local function RunDueTimers()
 			list[#list + 1] = timer
 		end
 		Mock[key] = waiting
-		for _, timer in ipairs(due) do Dispatch(timer.callback) end
+		for _, timer in ipairs(due) do
+			-- A timer untainted code started runs untainted.
+			if timer.secure then Mock.RunUntainted(Dispatch, timer.callback) else Dispatch(timer.callback) end
+		end
 	end
 end
 
@@ -2643,7 +2675,7 @@ function Mock.Install()
 	local function TimerList() return Mock.loadingBlizzard and "blizzardTimers" or "timers" end
 	local function Schedule(seconds, callback, key)
 		local list = Mock[key or TimerList()]
-		list[#list + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback }
+		list[#list + 1] = { seconds = seconds, due = Mock.time + seconds, callback = callback, secure = issecure() }
 	end
 	local function NewTicker(seconds, callback, iterations)
 		local list = TimerList()
@@ -3084,6 +3116,20 @@ function Mock.Install()
 	_G.securecallfunction = function(fn, ...) return fn(...) end
 	_G.securecallmethod = function(object, method, ...) return object[method](object, ...) end
 	_G.issecure = function() return untainted > 0 end
+	-- Stand-in: the mock taints code, not values, so a value is as secure as
+	-- the code asking (issecure()).
+	_G.issecurevalue = function() return untainted > 0 end
+	-- Tainted code cannot read a secret; tables have no secret contents here.
+	_G.canaccessvalue = function(value) return untainted > 0 or not Mock.IsSecret(value) end
+	_G.canaccesstable = function() return true end
+	-- The values with every secret replaced by nil.
+	_G.scrub = function(...)
+		local values = { ... }
+		for i = 1, select("#", ...) do
+			if Mock.IsSecret(values[i]) then values[i] = nil end
+		end
+		return unpack(values, 1, select("#", ...))
+	end
 	-- Sounds played, in order: { soundKitID, channel }. Blizzard_SharedXML's
 	-- Sound.lua makes PlaySound the same function.
 	Mock.sounds = {}
@@ -3104,7 +3150,13 @@ function Mock.Install()
 	_G.UnitFrame_OnLeave = function() end
 	_G.InCombatLockdown = function() return Mock.inCombat == true end
 	-- No mock object is forbidden, so any caller may use its protected functions.
-	_G.C_RestrictedActions = { CheckAllowProtectedFunctions = function() return true end }
+	_G.C_RestrictedActions = {
+		CheckAllowProtectedFunctions = function() return true end,
+		-- The combat restriction holds in combat lockdown; no other restriction is active.
+		IsAddOnRestrictionActive = function(restriction)
+			return restriction == Enum.AddOnRestrictionType.Combat and InCombatLockdown()
+		end,
+	}
 	Mock.inCombat = false
 	_G.FAILED = "Failed"
 
