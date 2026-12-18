@@ -55,9 +55,15 @@ function AddonFiles.Resolve(path)
 		if dir then candidates[#candidates + 1] = dir end
 	end
 	if (WorkingDirName() or ""):lower() == addon:lower() then candidates[#candidates + 1] = "." end
-	for _, dir in ipairs(candidates) do
-		local file = Find(dir, parts)
-		if file then return file end
+	-- The client loads a file named without an extension from its .blp, else its .tga.
+	local names = { parts[#parts] }
+	if not names[1]:find(".", 1, true) then names[2], names[3] = names[1] .. ".blp", names[1] .. ".tga" end
+	for _, name in ipairs(names) do
+		parts[#parts] = name
+		for _, dir in ipairs(candidates) do
+			local file = Find(dir, parts)
+			if file then return file end
+		end
 	end
 	return nil
 end
