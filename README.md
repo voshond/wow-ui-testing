@@ -210,6 +210,9 @@ Mock.Advance(2.5)
   goes to `Mock.errors` with its traceback and to the handler the addon set
   with `seterrorhandler`, and the mock carries on, like the client.
   `geterrorhandler()` then returns `Mock.ReportError`, which does the same.
+  A handler that chains to the handler it found before (`error`, or
+  `Mock.ReportError`) handles and records each error once, and an error
+  inside the handler is dropped.
 - Combat protection works like the client's. A frame from a `Secure`
   template is protected explicitly, and every frame that holds one is
   protected too: `IsProtected()` returns `true, true` and `true, false`.
