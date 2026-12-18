@@ -2,6 +2,7 @@ return {
 	build = "1.60.1.71542",
 	-- { [path] = fileID }: paths lower case, with backslashes and without their extension.
 	files = {
+		["interface\\buttons\\buttonhilight-square"] = 130718,
 		["interface\\buttons\\ui-panel-button-disabled"] = 130824,
 		["interface\\buttons\\ui-panel-button-highlight"] = 130826,
 		["interface\\buttons\\ui-panel-button-up"] = 130828,
