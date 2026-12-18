@@ -205,6 +205,10 @@ Mock.Advance(2.5)
 - `SetAttribute` runs `OnAttributeChanged` on every set, also of the same
   value (Blizzard's panel manager relies on it), and `SetAttributeNoHandler`
   sets without it. An empty edit box's `GetText()` is `""`.
+- A button's `SetNormalAtlas`, `SetPushedAtlas`, `SetHighlightAtlas` and
+  `SetDisabledAtlas` fill the slot's texture with the atlas, as the
+  `Set*Texture` calls do with a file. A blend mode given to
+  `SetHighlightTexture` or `SetHighlightAtlas` stays on the texture.
 - `GetDebugName()` never returns nil: a region's global name, else its
   parent's debug name and the key that holds it (`Minimap.ZoomIn`), else its
   parent's and a hex number. Stand-in: the client puts the region's address
@@ -456,6 +460,11 @@ local position = C_Map.GetPlayerMapPosition(1429, "player")
 | `SetProfessions({ { name, icon, rank, maxRank, skillLine, rankModifier, kind }, ... })` | `SKILL_LINES_CHANGED` |
 | `SetAchievementCriteria(achievementID, { criteria, ... })` | `CRITERIA_UPDATE` |
 
+- Other units have a position when a `State.SetGroup` member or
+  `State.SetUnit` gives `y`, `x` and `instance` (the player's by default),
+  or `State.SetUnitPosition(unit, instance, y, x)` sets one. `UnitPosition`
+  and `C_Map.GetPlayerMapPosition` answer for them; nothing fires, as the
+  client sends no event when a unit moves.
 - `UnitPosition`, `GetPlayerFacing`, `IsPlayerMoving`,
   `IsIndoors`, `GetInstanceInfo`, the zone texts and `C_Map` (`GetMapInfo`,
   `GetMapChildrenInfo`, `GetMapRectOnMap`, `GetBestMapForUnit`,
@@ -567,6 +576,12 @@ State.TurnInQuest(60)                        -- QUEST_TURNED_IN(60, xp, money), 
   client's `GOLD_AMOUNT_TEXTURE`, `SILVER_AMOUNT_TEXTURE` and
   `COPPER_AMOUNT_TEXTURE` for each amount above 0 (copper alone for 0), as
   Blizzard's GetMoneyString does.
+- Blizzard's quest log calls: `SortQuests` and `SortQuestSortTypes` keep the
+  log's order. `CollapseQuestHeader` and `ExpandQuestHeader` set a header's
+  `isCollapsed`; stand-in: its quests stay in the rows, and no
+  `QUEST_LOG_UPDATE` follows. A header `isOnMap` when one of its quests is on
+  the map `C_QuestLog.SetMapForQuestPOIs` set. `IsTutorialFlagged(id)` reads
+  `Mock.tutorialFlags`, false until a spec or `FlagTutorial` sets one.
 - `QuestLogPushQuest(index)` only records the share. `State.GetQuests()`
   returns the log, watches, super-tracking, completed quests and shares for
   checks in specs.

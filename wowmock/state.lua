@@ -237,8 +237,12 @@ local FIELD_EVENTS = {
 	{ "PLAYER_ROLES_ASSIGNED", { "role" } },
 }
 
+-- A unit's world position (UnitPosition): set without an event, as the client sends none.
+local POSITION_FIELDS = { y = true, x = true, instance = true }
+
 local KNOWN_FIELDS = {}
 for key in pairs(VALUE_FIELDS) do KNOWN_FIELDS[key] = true end
+for key in pairs(POSITION_FIELDS) do KNOWN_FIELDS[key] = true end
 for _, entry in ipairs(FIELD_EVENTS) do
 	for _, key in ipairs(entry[2]) do KNOWN_FIELDS[key] = true end
 end
@@ -248,7 +252,8 @@ Sets any unit fields and fires their events. Fields: name, surname, realm,
 class (a class file such as "PRIEST"), race ("NightElf"), level, guid, isPlayer,
 connected, dead, ghost, inCombat, reaction (1 hated to 8 exalted), canAttack,
 classification ("elite"), creatureType, role ("TANK", "HEALER", "DAMAGER",
-"NONE"), and the health, power and absorb fields of the setters above.
+"NONE"), the health, power and absorb fields of the setters above, and a
+world position (y, x, instance; the player's goes through State.SetPosition).
 The player's inCombat goes through SetCombat. SetUnit changes a unit;
 SetTarget, SetGroup and the like change which unit a token is.
 ]]
@@ -283,6 +288,9 @@ function State.SetUnit(unit, fields)
 		State.SetAbsorbs(unit, fields)
 	end
 	if isPlayer and fields.inCombat ~= nil then State.SetCombat(fields.inCombat) end
+	for key in pairs(POSITION_FIELDS) do
+		if fields[key] ~= nil and not isPlayer then record[key] = fields[key] end
+	end
 end
 
 -- Auras ----------------------------------------------------------------------

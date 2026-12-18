@@ -39,6 +39,7 @@ local completed -- questID -> true: handed in
 local selected -- the selected questID, 0 for none
 local abandon -- the questID C_QuestLog.SetAbandonQuest took, 0 for none
 local poiMapID -- the map C_QuestLog.SetMapForQuestPOIs set, or nil
+local collapsed -- header title -> true: collapsed (CollapseQuestHeader)
 local superTracked -- { questID, userWaypoint }
 local pushed -- questLogIndex arguments QuestLogPushQuest got, in order
 
@@ -113,11 +114,19 @@ end
 local function Info(row, questLogIndex)
 	local quest = row.quest or {}
 	local isOnMap = quest.uiMapID ~= nil
+	if row.header then
+		-- A header is on the map C_QuestLog.SetMapForQuestPOIs set when one of its quests is.
+		isOnMap = false
+		for _, logged in ipairs(log) do
+			if logged.header == row.header and poiMapID and logged.uiMapID == poiMapID then isOnMap = true end
+		end
+	end
 	return {
 		title = row.header or quest.title, questLogIndex = questLogIndex, questID = quest.questID or 0,
 		campaignID = quest.campaignID, level = quest.level or 0, difficultyLevel = DifficultyLevel(quest),
 		suggestedGroup = quest.suggestedGroup or 0, frequency = quest.frequency, isHeader = row.header ~= nil,
-		useMinimalHeader = false, sortAsNormalQuest = false, isCollapsed = false, startEvent = false,
+		useMinimalHeader = false, sortAsNormalQuest = false, isCollapsed = row.header ~= nil and collapsed[row.header] == true,
+		startEvent = false,
 		isTask = quest.isTask == true, isBounty = quest.isBounty == true, isStory = quest.isStory == true,
 		isScaling = quest.isScaling == true, isOnMap = isOnMap, hasLocalPOI = isOnMap,
 		isHidden = quest.isHidden == true, isAutoComplete = quest.isAutoComplete == true,
@@ -465,6 +474,21 @@ local function InstallReaders()
 		return poiMapID and #C_QuestLog.GetQuestsOnMap(poiMapID) or 0
 	end
 	_G.QuestPOIUpdateIcons = function() end
+	-- Collapses or expands the header at a log index (0: every header). Stand-in:
+	-- its quests stay in the log's rows, and no QUEST_LOG_UPDATE follows.
+	local function SetCollapsed(questLogIndex, isCollapsed)
+		for index, row in ipairs(Rows()) do
+			if row.header and (questLogIndex == 0 or index == questLogIndex) then collapsed[row.header] = isCollapsed or nil end
+		end
+	end
+	_G.CollapseQuestHeader = function(questLogIndex) SetCollapsed(questLogIndex, true) end
+	_G.ExpandQuestHeader = function(questLogIndex) SetCollapsed(questLogIndex, false) end
+	-- The log keeps its order: the client's sorts change nothing here.
+	_G.SortQuestSortTypes = function() end
+	_G.SortQuests = function() end
+	-- Tutorials seen, by ID: Mock.tutorialFlags[id] = true flags one.
+	_G.IsTutorialFlagged = function(tutorialID) return Mock.tutorialFlags[tutorialID] == true end
+	_G.FlagTutorial = function(tutorialID) Mock.tutorialFlags[tutorialID] = true end
 	-- The client has every quest's data at hand: nothing loads later.
 	_G.HaveQuestData = function() return true end
 	_G.HaveQuestRewardData = function() return true end
@@ -556,8 +580,9 @@ end
 -- super-tracking or completed quests.
 function Quests.Install(mock)
 	Mock = mock
-	log, watches, completed, selected, abandon, pushed, poiMapID = {}, {}, {}, 0, 0, {}, nil
+	log, watches, completed, selected, abandon, pushed, poiMapID, collapsed = {}, {}, {}, 0, 0, {}, nil, {}
 	superTracked = { questID = 0, userWaypoint = false }
+	Mock.tutorialFlags = {}
 	InstallReaders()
 end
 

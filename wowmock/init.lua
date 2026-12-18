@@ -826,22 +826,32 @@ end
 function Methods:IsUsingParentLevel() return self.__state.usingParentLevel == true end
 function Methods:SetFrameStrata(strata) self.__state.strata = strata end
 function Methods:SetFixedFrameStrata(fixed) self.__state.fixedStrata = fixed == true end
--- Button texture slots: an asset path fills the slot's own child texture,
--- a texture object takes the slot over. Get returns the slot's texture.
+-- Button texture slots: an asset path (or Set<Slot>Atlas's atlas) fills the
+-- slot's own child texture, a texture object takes the slot over. Get
+-- returns the slot's texture. The highlight slot keeps its blend mode.
 for _, slot in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
 	local key = slot:lower() .. "Texture"
-	Methods["Set" .. slot .. "Texture"] = function(self, asset)
-		if type(asset) == "table" then
-			self.__state[key] = asset
-			return
-		end
+	local function SlotTexture(self)
 		local texture = self.__state[key]
 		if not texture then
 			texture = Methods.CreateTexture(self, nil, slot == "Highlight" and "HIGHLIGHT" or "ARTWORK")
 			texture:SetAllPoints(self)
 			self.__state[key] = texture
 		end
-		texture:SetTexture(asset)
+		return texture
+	end
+	Methods["Set" .. slot .. "Texture"] = function(self, asset, blendMode)
+		if type(asset) == "table" then
+			self.__state[key] = asset
+		else
+			SlotTexture(self):SetTexture(asset)
+		end
+		if blendMode then Methods.SetBlendMode(self.__state[key], blendMode) end
+	end
+	Methods["Set" .. slot .. "Atlas"] = function(self, atlas, blendMode)
+		local texture = SlotTexture(self)
+		texture:SetAtlas(atlas)
+		if blendMode then Methods.SetBlendMode(texture, blendMode) end
 	end
 	Methods["Get" .. slot .. "Texture"] = function(self) return self.__state[key] end
 	Methods["Clear" .. slot .. "Texture"] = function(self) self.__state[key] = nil end
@@ -1181,6 +1191,7 @@ function Methods:SetTexture(texture, wrapH, wrapV)
 end
 function Methods:SetTexCoord(...) self.__state.texCoords = { ... } end
 function Methods:SetBlendMode(mode) self.__state.blendMode = mode end
+function Methods:GetBlendMode() return self.__state.blendMode or "BLEND" end
 function Methods:SetTextureSliceMargins(left, top, right, bottom)
 	self.__state.sliceMargins = { left, top, right, bottom }
 end
@@ -1258,6 +1269,11 @@ function Methods:SetAtlas(atlas, useAtlasSize)
 	if not info then return end
 	self.__state.horizTile, self.__state.vertTile = info.tilesHorizontally, info.tilesVertically
 	if useAtlasSize then Methods.SetSize(self, info.width, info.height) end
+end
+-- The atlas SetAtlas set, until SetTexture sets a file instead.
+function Methods:GetAtlas()
+	local s = self.__state
+	if s.atlas and s.texture == "atlas:" .. tostring(s.atlas) then return s.atlas end
 end
 -- A tiling texture repeats at its own size: one texel per unit of the region.
 function Methods:SetHorizTile(tile) self.__state.horizTile = tile == true end
