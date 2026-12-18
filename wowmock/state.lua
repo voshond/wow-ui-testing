@@ -165,6 +165,10 @@ local function HideAll(...)
 	return unpack(values, 1, select("#", ...))
 end
 
+-- Values as the restricted client returns them, for the readers of the
+-- other state modules (wowmock/world.lua).
+State.HideAll = HideAll
+
 local function ClassInfo(classFile)
 	for classID, class in pairs(Mock.CLASSES) do
 		if class[2] == classFile then return class[1], classFile, classID end

@@ -431,13 +431,47 @@ local position = C_Map.GetPlayerMapPosition(1429, "player")
 | `SetVignettes(vignettes)` | `VIGNETTES_UPDATED` |
 | `SetExploration(uiMapID, { areaIDs, textures })` | `MAP_EXPLORATION_UPDATED` |
 | `SetQuestLines(uiMapID, questLines)` | `QUESTLINE_UPDATE` |
+| `SetDungeonEntrances(uiMapID, entrances)` | none |
+| `SetMapLevels(uiMapID, playerMin, playerMax, petMin?, petMax?)` | none |
+| `SetMovement({ flying, swimming, falling, taxi, runSpeed, flightSpeed, swimSpeed })` | `PLAYER_CONTROL_LOST` when a taxi flight starts, `PLAYER_CONTROL_GAINED` when it ends; nothing else |
+| `SetGameTime(hour, minute)` | none |
+| `SetProfessions({ { name, icon, rank, maxRank, skillLine, rankModifier, kind }, ... })` | `SKILL_LINES_CHANGED` |
+| `SetAchievementCriteria(achievementID, { criteria, ... })` | `CRITERIA_UPDATE` |
 
 - `UnitPosition`, `GetPlayerFacing`, `IsPlayerMoving`,
   `IsIndoors`, `GetInstanceInfo`, the zone texts and `C_Map` (`GetMapInfo`,
   `GetMapChildrenInfo`, `GetMapRectOnMap`, `GetBestMapForUnit`,
   `GetPlayerMapPosition`, `GetWorldPosFromMapPos`, `GetMapPosFromWorldPos`,
-  `GetMapInfoAtPosition`, `GetAreaInfo`) answer from that state and the pinned
-  map table (Client data).
+  `GetMapInfoAtPosition`, `GetAreaInfo`, `GetMapLevels`) answer from that
+  state and the pinned map table (Client data).
+- `GetUnitSpeed("player")` returns the `SetSpeed` speed and the base speeds
+  (7, 7 and 4.72 yards per second by default), secret under unit
+  restrictions. Other units stand still at the base speeds. `IsFlying`,
+  `IsFalling`, `IsSwimming` and `UnitOnTaxi` read `SetMovement` for the
+  player and are false for other units.
+- The user waypoint: `C_Map.SetUserWaypoint(point)` keeps a copy and fires
+  `USER_WAYPOINT_UPDATED`, unless `CanSetUserWaypointOnMap` refuses the map
+  (the cosmic and world maps). `GetUserWaypoint`, `HasUserWaypoint` and
+  `GetUserWaypointPositionForMap` read it. `ClearUserWaypoint` stops a
+  super-tracked waypoint (`SUPER_TRACKING_CHANGED`), then fires
+  `USER_WAYPOINT_UPDATED`. `UiMapPoint` is Blizzard_ObjectAPI's own.
+- `GetGameTime` reads the clock `SetGameTime` set, running on with
+  `Mock.Advance`, else the server clock (UTC). `C_DateAndTime.IsDayTime` is
+  true from 06:00 to 18:00 game time.
+- `GetProfessions` returns the list indices of the first two primary
+  professions, then archaeology, fishing and cooking (`kind`).
+  `GetProfessionInfo(index)` returns the record's name, icon, rank, maxRank,
+  numSpells, spellOffset, skillLine, rankModifier, the specialization values
+  and the name again.
+- `GetAchievementNumCriteria` and `GetAchievementCriteriaInfo` read the
+  `SetAchievementCriteria` records (`criteriaString`, `completed`,
+  `quantity`, `reqQuantity`, `criteriaID`, ...).
+- `C_EncounterJournal.GetDungeonEntrancesForMap` reads `SetDungeonEntrances`.
+  `GetNumSubgroupMembers` counts the other members of the party, or of the
+  player's raid subgroup.
+- Stand-ins: the pinned map table has no level ranges, so `GetMapLevels`
+  answers 0s for a map without `SetMapLevels`. The client's day and night
+  hours are not verified.
 - The best map is the smallest zone map whose world rect holds the position,
   else its continent. The client decides by area, so where two zone rects
   overlap, the mock can pick the other zone.
@@ -483,7 +517,7 @@ State.TurnInQuest(60)                        -- QUEST_TURNED_IN(60, xp, money), 
 | --- | --- |
 | `C_QuestLog.AddQuestWatch(questID)` | `QUEST_WATCH_LIST_CHANGED(questID, true)` when it was not watched |
 | `C_QuestLog.RemoveQuestWatch(questID)` | `QUEST_WATCH_LIST_CHANGED(questID, false)` |
-| `C_SuperTrack.SetSuperTrackedQuestID(questID)`, `SetSuperTrackedUserWaypoint(bool)`, `ClearAllSuperTracked()` | `SUPER_TRACKING_CHANGED` when it changed |
+| `C_SuperTrack.SetSuperTrackedQuestID(questID)`, `SetSuperTrackedUserWaypoint(bool)`, `ClearAllSuperTracked()` | `SUPER_TRACKING_CHANGED` when it changed; the waypoint only while a user waypoint is set |
 | `C_QuestLog.SetSelectedQuest(questID)` | none |
 
 - `C_QuestLog` (`GetNumQuestLogEntries`, `GetInfo`, `GetLogIndexForQuestID`,

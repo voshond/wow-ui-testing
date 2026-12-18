@@ -2,14 +2,18 @@
 World and map state for scenarios: where the player is, which way they face,
 how fast they move, indoors or not, the zone texts, and the map data the
 world map and minimap ask for (taxi nodes, graveyards, area POIs, vignettes,
-exploration, quest lines). The setters extend wowmock/state.lua's State
-(Mock.State) and fire the events the client fires for each change.
+exploration, quest lines, dungeon entrances, level ranges), the user waypoint,
+the player's movement, the game clock, professions and achievement criteria.
+The setters extend wowmock/state.lua's State (Mock.State) and fire the events
+the client fires for each change.
 
 	local State = require("wowmock.state")
 	State.SetPosition(0, -9464, 62)     -- Goldshire, Elwynn Forest: ZONE_CHANGED_NEW_AREA
 	State.SetFacing(math.pi / 2)        -- west
 	State.SetSpeed(7)                   -- PLAYER_STARTED_MOVING; Mock.Advance moves the player
 	State.SetZone("Elwynn Forest", "Goldshire")
+	State.SetMovement({ swimming = true })
+	State.SetGameTime(21, 30)           -- night: C_DateAndTime.IsDayTime() is false
 
 Positions are world coordinates as UnitPosition returns them: an instance (the
 client's MapID, 0 for the Eastern Kingdoms), y (north) and x (west), in
@@ -23,7 +27,9 @@ else its continent; the client decides by area instead, so where two zone
 rects overlap the mock may pick the other one.
 
 Mock.Install puts the player in Stormwind City (Trade District), outdoors and
-standing; every map data list starts empty, as for a client without them.
+standing on the ground; every map data list starts empty, as for a client
+without them. There is no user waypoint, no profession and no achievement
+criteria, and the game clock follows the server clock (UTC).
 ]]
 local ClientData = require("wowmock.clientdata")
 local State = require("wowmock.state")
@@ -31,10 +37,19 @@ local State = require("wowmock.state")
 local World = {}
 
 local TAU = 2 * math.pi
+-- The client's base speeds in yards per second: running, flying, swimming.
+local RUN_SPEED, FLIGHT_SPEED, SWIM_SPEED = 7, 7, 4.722222
 local Mock -- the mock this state is installed into (World.Install)
-local player -- { instance, y, x, facing, speed, indoors, mapID }
+-- { instance, y, x, facing, speed, indoors, mapID, flying, swimming, falling, taxi,
+-- runSpeed, flightSpeed, swimSpeed }
+local player
 local mapData -- per-map lists the setters fill: { [kind] = { [uiMapID] = list } }
 local vignettes
+local waypoint -- the user waypoint: { uiMapID, position = { x, y }, z }, or nil
+local mapLevels -- uiMapID -> { playerMin, playerMax, petMin, petMax }
+local clock -- the game clock State.SetGameTime set: { minutes, at = Mock.time }, or nil
+local professions -- profession records, in GetProfessions' order
+local criteria -- achievementID -> criteria records
 
 local function Fire(event, ...)
 	assert(Mock.API.Snapshot().events[event], event .. " is not a client event")
@@ -127,6 +142,14 @@ local function RectAt(uiMapID, mapX, mapY)
 		end
 	end
 	return first
+end
+
+-- A map position on `fromMapID` as a position on `toMapID` (a Vector2D), or
+-- nil when the two maps do not share an instance.
+local function Translate(fromMapID, position, toMapID)
+	local from = RectAt(fromMapID, position.x, position.y)
+	local to = from and RectOn(toMapID, from.instance)
+	if to then return CreateVector2D(ToMap(to, ToWorld(from, position.x, position.y))) end
 end
 
 -- The smallest world map (System 0) on `instance` holding (y, x) whose type
@@ -229,7 +252,25 @@ function State.SetZone(zone, subzone)
 	if newSubzone then Fire("ZONE_CHANGED") end
 end
 
--- The player's position, facing, speed and best map, for specs.
+local MOVEMENT_FIELDS = { flying = true, swimming = true, falling = true, taxi = true, runSpeed = true,
+	flightSpeed = true, swimSpeed = true }
+
+--[[
+Sets how the player moves: { flying, swimming, falling, taxi } (booleans) and
+the base speeds GetUnitSpeed returns (runSpeed, flightSpeed, swimSpeed). A
+taxi flight starting fires PLAYER_CONTROL_LOST, its end PLAYER_CONTROL_GAINED;
+the other fields fire nothing. Move the player with SetSpeed.
+]]
+function State.SetMovement(fields)
+	assert(type(fields) == "table", "State.SetMovement(fields)")
+	for key in pairs(fields) do assert(MOVEMENT_FIELDS[key], "SetMovement: unknown field " .. tostring(key)) end
+	local wasOnTaxi = player.taxi
+	for key, value in pairs(fields) do player[key] = value end
+	if player.taxi and not wasOnTaxi then Fire("PLAYER_CONTROL_LOST")
+	elseif wasOnTaxi and not player.taxi then Fire("PLAYER_CONTROL_GAINED") end
+end
+
+-- The player's position, facing, speed, movement and best map, for specs.
 function State.GetWorld()
 	return Copy(player)
 end
@@ -248,7 +289,7 @@ end
 local function SetMapList(kind, uiMapID, list, event, ...)
 	assert(type(uiMapID) == "number" and type(list) == "table", "State.Set" .. kind .. "(uiMapID, list)")
 	mapData[kind][uiMapID] = Copy(list)
-	Fire(event, ...)
+	if event then Fire(event, ...) end
 end
 
 local function MapList(kind, uiMapID)
@@ -280,6 +321,18 @@ function State.SetAreaPOIs(uiMapID, pois) SetMapList("AreaPOIs", uiMapID, pois, 
 -- each with the line's `questIDs` and `isComplete` for the C_QuestLine readers.
 function State.SetQuestLines(uiMapID, questLines) SetMapList("QuestLines", uiMapID, questLines, "QUESTLINE_UPDATE", false) end
 
+-- DungeonEntranceMapInfo records ({ areaPoiID, journalInstanceID, name,
+-- description, position, atlasName }). The client fires no event for them.
+function State.SetDungeonEntrances(uiMapID, entrances) SetMapList("DungeonEntrances", uiMapID, entrances) end
+
+-- A map's level range, as C_Map.GetMapLevels returns it (0s for a map
+-- without one). The pinned map table has no level ranges. Fires nothing.
+function State.SetMapLevels(uiMapID, playerMin, playerMax, petMin, petMax)
+	assert(type(uiMapID) == "number" and type(playerMin) == "number" and type(playerMax) == "number",
+		"State.SetMapLevels(uiMapID, playerMin, playerMax[, petMin, petMax])")
+	mapLevels[uiMapID] = { playerMin, playerMax, petMin, petMax }
+end
+
 -- The explored areas and overlay textures (UiMapExplorationInfo) of a map:
 -- { areaIDs = { ... }, textures = { ... } }. The areas answer anywhere on the
 -- map: the mock has no area shapes.
@@ -297,6 +350,72 @@ function State.SetVignettes(list)
 	Fire("VIGNETTES_UPDATED")
 end
 
+-- The game clock -----------------------------------------------------------------
+
+-- Sets the server's game time (GetGameTime); it runs on with Mock.Advance.
+-- Fires nothing, as the client's clock does.
+function State.SetGameTime(hour, minute)
+	assert(type(hour) == "number" and type(minute) == "number", "State.SetGameTime(hour, minute)")
+	clock = { minutes = hour * 60 + minute, at = Mock.time }
+end
+
+local function GameTime()
+	if not clock then
+		local date = os.date("!*t", GetServerTime())
+		return date.hour, date.min
+	end
+	local minutes = math.floor(clock.minutes + (Mock.time - clock.at) / 60) % (24 * 60)
+	return math.floor(minutes / 60), minutes % 60
+end
+
+-- Professions and achievements ------------------------------------------------------
+
+local PROFESSION_KINDS = { archaeology = 3, fishing = 4, cooking = 5 }
+
+--[[
+Sets the player's professions: { name, icon, rank, maxRank, skillLine,
+rankModifier, kind }, each a primary profession unless `kind` is
+"archaeology", "fishing" or "cooking". GetProfessions returns the indices of
+the first two primary ones, then those three; GetProfessionInfo(index) the
+record's values. Fires SKILL_LINES_CHANGED.
+]]
+function State.SetProfessions(list)
+	assert(type(list) == "table", "State.SetProfessions(professions)")
+	for _, profession in ipairs(list) do
+		assert(profession.kind == nil or PROFESSION_KINDS[profession.kind], "SetProfessions: unknown kind "
+			.. tostring(profession.kind))
+	end
+	professions = Copy(list)
+	Fire("SKILL_LINES_CHANGED")
+end
+
+local function ProfessionIndices()
+	local slots = {}
+	local primary = 0
+	for index, profession in ipairs(professions) do
+		local slot = PROFESSION_KINDS[profession.kind]
+		if not slot and primary < 2 then
+			primary = primary + 1
+			slot = primary
+		end
+		if slot and not slots[slot] then slots[slot] = index end
+	end
+	return slots[1], slots[2], slots[3], slots[4], slots[5]
+end
+
+--[[
+Sets an achievement's criteria: { criteriaString, criteriaType, completed,
+quantity, reqQuantity, charName, flags, assetID, quantityString, criteriaID,
+eligible, duration, elapsed }, in order, for GetAchievementNumCriteria and
+GetAchievementCriteriaInfo. Fires CRITERIA_UPDATE.
+]]
+function State.SetAchievementCriteria(achievementID, list)
+	assert(type(achievementID) == "number" and type(list) == "table",
+		"State.SetAchievementCriteria(achievementID, criteria)")
+	criteria[achievementID] = Copy(list)
+	Fire("CRITERIA_UPDATE")
+end
+
 -- Readers ------------------------------------------------------------------------
 
 local function IsPlayer(unit)
@@ -309,6 +428,43 @@ local function InstallReaders()
 	end
 	_G.GetPlayerFacing = function() return player.facing end
 	_G.IsPlayerMoving = function() return player.speed > 0 end
+	-- The player's speeds; other units stand at the client's base speeds.
+	_G.GetUnitSpeed = function(unit)
+		if IsPlayer(unit) then
+			return State.HideAll(player.speed, player.runSpeed, player.flightSpeed, player.swimSpeed)
+		end
+		return State.HideAll(0, RUN_SPEED, FLIGHT_SPEED, SWIM_SPEED)
+	end
+	-- Only the player moves: other units are on the ground.
+	local function Moving(key)
+		return function(unit) return (unit == nil or IsPlayer(unit)) and player[key] == true end
+	end
+	_G.IsFlying, _G.IsFalling, _G.IsSwimming = Moving("flying"), Moving("falling"), Moving("swimming")
+	_G.UnitOnTaxi = function(unit) return IsPlayer(unit) and player.taxi == true end
+	_G.GetGameTime = GameTime
+	-- Day runs from 06:00 to 18:00 game time.
+	C_DateAndTime.IsDayTime = function()
+		local hour = GameTime()
+		return hour >= 6 and hour < 18
+	end
+	_G.GetProfessions = ProfessionIndices
+	_G.GetProfessionInfo = function(index)
+		local p = professions[index]
+		if p then
+			return p.name, p.icon or 136246, p.rank or 0, p.maxRank or 0, p.numSpells or 0, p.spellOffset or 0,
+				p.skillLine, p.rankModifier or 0, p.specializationIndex or 0, p.specializationOffset or 0, p.name
+		end
+	end
+	_G.GetAchievementNumCriteria = function(achievementID) return #(criteria[achievementID] or {}) end
+	_G.GetAchievementCriteriaInfo = function(achievementID, index)
+		local c = (criteria[achievementID] or {})[index]
+		if c then
+			local quantity, reqQuantity = c.quantity or 0, c.reqQuantity or 0
+			return c.criteriaString or "", c.criteriaType or 0, c.completed == true, quantity, reqQuantity,
+				c.charName or "", c.flags or 0, c.assetID or 0, c.quantityString or tostring(quantity), c.criteriaID or 0,
+				c.eligible ~= false, c.duration, c.elapsed
+		end
+	end
 	_G.IsIndoors = function() return player.indoors end
 	_G.IsOutdoors = function() return not player.indoors end
 	-- The open world: the instance's continent by name, no difficulty.
@@ -374,6 +530,38 @@ local function InstallReaders()
 			if not rect then return nil end
 			return rect.uiMapID, CreateVector2D(ToMap(rect, y, x))
 		end,
+		GetMapLevels = function(uiMapID)
+			local levels = mapLevels[uiMapID]
+			if not levels then return 0, 0, 0, 0 end
+			return levels[1], levels[2], levels[3], levels[4]
+		end,
+		-- Any map but the cosmic and world maps takes a waypoint.
+		CanSetUserWaypointOnMap = function(uiMapID)
+			local map = MapRow(uiMapID)
+			return map ~= nil and map[3] ~= Enum.UIMapType.Cosmic and map[3] ~= Enum.UIMapType.World
+		end,
+		-- USER_WAYPOINT_UPDATED when it was set.
+		SetUserWaypoint = function(point)
+			if not C_Map.CanSetUserWaypointOnMap(point.uiMapID) then return false end
+			waypoint = { uiMapID = point.uiMapID, position = { x = point.position.x, y = point.position.y }, z = point.z }
+			Fire("USER_WAYPOINT_UPDATED")
+			return true
+		end,
+		GetUserWaypoint = function()
+			if waypoint then return UiMapPoint.CreateFromCoordinates(waypoint.uiMapID, waypoint.position.x,
+				waypoint.position.y, waypoint.z) end
+		end,
+		HasUserWaypoint = function() return waypoint ~= nil end,
+		GetUserWaypointPositionForMap = function(uiMapID)
+			return waypoint and Translate(waypoint.uiMapID, waypoint.position, uiMapID)
+		end,
+		-- USER_WAYPOINT_UPDATED; a super-tracked waypoint stops being tracked first.
+		ClearUserWaypoint = function()
+			if not waypoint then return end
+			if C_SuperTrack.IsSuperTrackingUserWaypoint() then C_SuperTrack.SetSuperTrackedUserWaypoint(false) end
+			waypoint = nil
+			Fire("USER_WAYPOINT_UPDATED")
+		end,
 		-- The child map under the map position (a continent's zone), else the map itself.
 		GetMapInfoAtPosition = function(uiMapID, mapX, mapY)
 			local rect = RectAt(uiMapID, mapX, mapY)
@@ -436,15 +624,14 @@ local function InstallReaders()
 		end,
 		GetVignettePosition = function(guid, uiMapID)
 			for _, vignette in ipairs(vignettes) do
-				local from = vignette.vignetteGUID == guid and vignette.position
-					and RectAt(vignette.uiMapID, vignette.position.x, vignette.position.y)
-				local to = from and RectOn(uiMapID, from.instance)
-				if to then
-					local mapX, mapY = ToMap(to, ToWorld(from, vignette.position.x, vignette.position.y))
-					return CreateVector2D(mapX, mapY), vignette.facing
-				end
+				local position = vignette.vignetteGUID == guid and vignette.position
+					and Translate(vignette.uiMapID, vignette.position, uiMapID)
+				if position then return position, vignette.facing end
 			end
 		end,
+	}
+	_G.C_EncounterJournal = {
+		GetDungeonEntrancesForMap = function(uiMapID) return MapList("DungeonEntrances", uiMapID) end,
 	}
 	_G.C_QuestLine = {
 		GetAvailableQuestLines = function(uiMapID) return MapList("QuestLines", uiMapID) end,
@@ -470,9 +657,11 @@ end
 -- in Stormwind City's Trade District, facing north, no map data.
 function World.Install(mock)
 	Mock = mock
-	player = { instance = 0, y = -8833, x = 622, facing = 0, speed = 0, indoors = false }
-	mapData = { TaxiNodes = {}, Graveyards = {}, AreaPOIs = {}, QuestLines = {}, Exploration = {} }
-	vignettes = {}
+	player = { instance = 0, y = -8833, x = 622, facing = 0, speed = 0, indoors = false, flying = false,
+		swimming = false, falling = false, taxi = false, runSpeed = RUN_SPEED, flightSpeed = FLIGHT_SPEED,
+		swimSpeed = SWIM_SPEED }
+	mapData = { TaxiNodes = {}, Graveyards = {}, AreaPOIs = {}, QuestLines = {}, Exploration = {}, DungeonEntrances = {} }
+	vignettes, waypoint, mapLevels, clock, professions, criteria = {}, nil, {}, nil, {}, {}
 	local rect = BestRect(player.instance, player.y, player.x, false)
 	player.mapID = rect and rect.uiMapID
 	Mock.zone, Mock.subZone = rect and ZoneName(rect) or "", ""

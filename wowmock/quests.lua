@@ -409,7 +409,9 @@ local function InstallReaders()
 	_G.C_SuperTrack = {
 		GetSuperTrackedQuestID = function() return superTracked.questID end,
 		SetSuperTrackedQuestID = function(questID) SetSuperTracked(questID, false) end,
+		-- Only a user waypoint (C_Map.SetUserWaypoint) can be super-tracked.
 		SetSuperTrackedUserWaypoint = function(superTrack)
+			if superTrack and not C_Map.HasUserWaypoint() then return end
 			SetSuperTracked(superTrack and 0 or superTracked.questID, superTrack == true)
 		end,
 		IsSuperTrackingQuest = function() return superTracked.questID ~= 0 end,
