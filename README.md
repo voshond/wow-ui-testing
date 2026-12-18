@@ -205,6 +205,10 @@ Mock.Advance(2.5)
 - `SetAttribute` runs `OnAttributeChanged` on every set, also of the same
   value (Blizzard's panel manager relies on it), and `SetAttributeNoHandler`
   sets without it. An empty edit box's `GetText()` is `""`.
+- `GetDebugName()` never returns nil: a region's global name, else its
+  parent's debug name and the key that holds it (`Minimap.ZoomIn`), else its
+  parent's and a hex number. Stand-in: the client puts the region's address
+  there; the mock puts its creation index, the same each run.
 - Errors raise by default, so a spec fails at the first one. With
   `Mock.collectErrors = true` an error in a script, a timer or an `OnEvent`
   goes to `Mock.errors` with its traceback and to the handler the addon set
