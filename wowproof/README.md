@@ -206,6 +206,11 @@ mock's implemented methods: `methods = Mock.Methods`, taken from a loaded
 
 Rendering is deterministic: the same scene gives the same quad list.
 
+Textures that are not PNG (`.tga`, `.blp`) are converted once into the proof's
+`.cache/` folder. The cached PNG's name includes the start of the source file's
+sha256, so a texture replaced in place (a FramesUI or addon art update)
+converts again instead of drawing the old art.
+
 ## Blizzard art
 
 `wowproof.sources.wow_ui_textures` resolves `Interface\...` paths to PNGs from

@@ -46,6 +46,23 @@ local function CacheName(file)
 	return (file:gsub("[^%w%-_.]+", "_")) .. ".png"
 end
 
+-- The start of a file's sha256: part of a cached conversion's name, so a
+-- texture replaced in place (a library bump) never reuses the old PNG, and the
+-- name stays the same for the same content on every machine.
+local stamps = {}
+function Raster.Stamp(file)
+	if stamps[file] == nil then
+		local handle = io.popen("sha256sum " .. Quote(file) .. " 2>/dev/null")
+		local line = handle and handle:read("*l")
+		if handle then handle:close() end
+		stamps[file] = line and line:match("^(%x%x%x%x%x%x%x%x%x%x%x%x)") or false
+	end
+	return stamps[file] or nil
+end
+
+-- Forgets the stamps, for a process that renders again after files change.
+function Raster.ResetStamps() stamps = {} end
+
 function Raster.ImageTool()
 	if Raster.Has("magick") then return "magick" end
 	if Raster.Has("convert") then return "convert" end
@@ -67,7 +84,7 @@ function Raster.ToPng(file, cacheDir)
 	local tool = Raster.ImageTool()
 	if not tool or not Raster.Exists(file) then return nil end
 	Raster.MakeDir(cacheDir)
-	local target = cacheDir .. "/" .. CacheName(file)
+	local target = cacheDir .. "/" .. CacheName(file .. "@" .. (Raster.Stamp(file) or "0"))
 	if Raster.Exists(target) then return target end
 	if not Run(string.format("%s %s %s %s >/dev/null 2>&1", tool, Quote(file), PNG_OUTPUT, Quote(target))) then
 		return nil

@@ -43,7 +43,8 @@ describe("wowproof reproducibility", function()
 		end
 		os.execute("rm -rf " .. Raster.Quote(scratch))
 
-		assert.is_not_nil(firstQuads:find("source.tga.png", 1, true), firstQuads)
+		-- The cached PNG is named after the texture and its content hash.
+		assert.is_not_nil(firstQuads:find("source%.tga_%x+%.png"), firstQuads)
 		assert.is_true(firstQuads == secondQuads, "the quad list differs between runs")
 		assert.equals(#firstPngs, #secondPngs)
 		for i = 1, #firstPngs do
