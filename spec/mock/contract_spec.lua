@@ -182,12 +182,15 @@ describe("Client API contract", function()
 		assert.same({}, plain, "the restricted mock returns plain values the client may keep secret")
 	end)
 
+	-- Client events Blizzard's loaded code registers that the docs leave out.
+	local BLIZZARD_EVENTS = { KIOSK_SESSION_EXPIRED = "Blizzard_GamepadSmartNavigation's SmartNavigation.lua" }
+
 	it("registers only documented events", function()
 		Helpers.LoadSample()
 		local undocumented = {}
 		local documented = API.Snapshot().events
 		for event in pairs(Mock.registeredEvents) do
-			if not documented[event] then undocumented[#undocumented + 1] = event end
+			if not documented[event] and not BLIZZARD_EVENTS[event] then undocumented[#undocumented + 1] = event end
 		end
 		table.sort(undocumented)
 		assert.is_true(Mock.registeredEvents.ADDON_LOADED)

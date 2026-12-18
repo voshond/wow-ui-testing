@@ -359,8 +359,11 @@ end
 -- frame's (precall): Blizzard's templates leave OnLoad_Intrinsic to them.
 local function ApplyScripts(frame, element, path, intrinsic)
 	local scripts = Child(element, "Scripts")
+	-- Blizzard's own XML handlers are secure code (Mock.MarkSecure).
+	local secure = path:find(require("wowmock.blizzard").dir, 1, true) ~= nil
 	for _, script in ipairs(scripts and scripts.children or {}) do
 		local fn = CompileScript(script, path)
+		if secure then Mock.MarkSecure(fn) end
 		local previous = frame.__state.scripts[script.tag]
 		local inherit = script.attributes.inherit
 		local order = script.attributes.intrinsicOrder or intrinsic and "precall" or nil
@@ -371,8 +374,10 @@ local function ApplyScripts(frame, element, path, intrinsic)
 			frame.__state.intrinsicScripts[script.tag][order] = fn
 		elseif fn and previous and inherit == "prepend" then
 			frame.__state.scripts[script.tag] = function(...) fn(...); return previous(...) end
+			if secure and Mock.IsSecureHandler(previous) then Mock.MarkSecure(frame.__state.scripts[script.tag]) end
 		elseif fn and previous and inherit == "append" then
 			frame.__state.scripts[script.tag] = function(...) previous(...); return fn(...) end
+			if secure and Mock.IsSecureHandler(previous) then Mock.MarkSecure(frame.__state.scripts[script.tag]) end
 		elseif fn then
 			frame.__state.scripts[script.tag] = fn
 		end
@@ -578,11 +583,14 @@ local function RegisterIntrinsic(element, path)
 	}
 end
 
-local function CreateFontElement(element)
+local function CreateFontElement(element, name)
 	local a = element.attributes
-	local font = CreateFont(a.name)
+	local font = rawget(_G, name or a.name) or CreateFont(name or a.name)
+	-- It follows the font it inherits while it has none of its own, even one
+	-- defined later.
+	if a.inherits then font.__state.fontObject = a.inherits end
 	local inherited = a.inherits and rawget(_G, a.inherits)
-	if inherited then font:SetFont(inherited:GetFont()) end
+	if inherited and inherited:GetFont() then font:SetFont(inherited:GetFont()) end
 	if a.font then font:SetFont(a.font, tonumber(a.height) or 12, a.outline or "") end
 	if Child(element, "Color") then font:SetTextColor(Color(element)) end
 end
@@ -603,6 +611,12 @@ function Xml.Load(document, path, load)
 				load(dir .. "/" .. attributes.file:gsub("\\", "/"))
 			elseif element.tag == "Script" and element.text then
 				assert(loadstring(element.text, "@" .. path))()
+			elseif element.tag == "FontFamily" and attributes.name then
+				-- A font family is a font object with its roman member's font, as an enUS client uses.
+				for _, member in ipairs(element.children) do
+					local font = member.tag == "Member" and member.attributes.alphabet == "roman" and Child(member, "Font")
+					if font then CreateFontElement(font, attributes.name) end
+				end
 			elseif element.tag == "Font" and attributes.name then
 				-- A virtual font is a global font object too; it leaves one the mock made alone.
 				if not True(attributes.virtual) or rawget(_G, attributes.name) == nil then CreateFontElement(element) end

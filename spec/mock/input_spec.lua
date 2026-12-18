@@ -348,3 +348,31 @@ describe("wowmock input", function()
 		end)
 	end)
 end)
+
+describe("override bindings", function()
+	before_each(function()
+		Mock.Install()
+	end)
+
+	it("win over the key's binding until cleared, a priority one over the others", function()
+		local ran = {}
+		Mock.bindingActions.SPEC_ONE = function() ran[#ran + 1] = "one" end
+		Mock.bindingActions.SPEC_TWO = function() ran[#ran + 1] = "two" end
+		SetBinding("K", "SPEC_ONE")
+		local owner, other = CreateFrame("Frame"), CreateFrame("Frame")
+		SetOverrideBinding(owner, true, "K", "SPEC_TWO")
+		SetOverrideBinding(other, false, "K", "SPEC_ONE")
+		Mock.Press("K")
+		ClearOverrideBindings(owner)
+		Mock.Press("K")
+		ClearOverrideBindings(other)
+		Mock.Press("K")
+		assert.same({ "two", "one", "one" }, ran)
+		local clicks = 0
+		local button = CreateFrame("Button", "SpecOverrideButton", UIParent)
+		button:SetScript("OnClick", function() clicks = clicks + 1 end)
+		SetOverrideBindingClick(owner, false, "L", "SpecOverrideButton")
+		Mock.Press("L")
+		assert.equals(1, clicks)
+	end)
+end)

@@ -346,6 +346,27 @@ return function(Mock)
 	end
 	local DEFAULT_KEYS = { ESCAPE = "TOGGLEGAMEMENU", M = "TOGGLEWORLDMAP" }
 
+	-- Override bindings (SetOverrideBinding*): Mock.overrideBindings[owner][KEY]
+	-- = command. A priority override wins over others; else the latest wins.
+	local overrideOrder = 0
+	local function OverrideFor(key)
+		local best
+		for _, keys in pairs(Mock.overrideBindings) do
+			local binding = keys[key]
+			if binding and (not best or (binding.priority and not best.priority)
+				or (binding.priority == best.priority and binding.order > best.order)) then
+				best = binding
+			end
+		end
+		return best and best.command
+	end
+	local function SetOverride(owner, isPriority, key, command)
+		Mock.overrideBindings[owner] = Mock.overrideBindings[owner] or {}
+		overrideOrder = overrideOrder + 1
+		Mock.overrideBindings[owner][key:upper()] = command and { command = command, priority = isPriority == true,
+			order = overrideOrder } or nil
+	end
+
 	-- The <Binding> entries of an addon's Bindings.xml: each body runs as a
 	-- chunk with `keystate` ("down") set, like the client's.
 	function Mock.LoadBindings(document, path)
@@ -367,7 +388,7 @@ return function(Mock)
 	-- Returns the action, or nil when the key has none.
 	function Mock.Press(key)
 		key = key:upper()
-		local action = Mock.bindings[key] or DEFAULT_KEYS[key]
+		local action = OverrideFor(key) or Mock.bindings[key] or DEFAULT_KEYS[key]
 		if not action then return nil end
 		local name, button = action:match("^CLICK ([^:]+):?(.*)$")
 		if name then
@@ -401,6 +422,12 @@ return function(Mock)
 			return next(Mock.buttonsDown) ~= nil
 		end
 		_G.CloseSpecialWindows = CloseSpecialWindows
+		Mock.overrideBindings = {}
+		_G.SetOverrideBinding = function(owner, isPriority, key, command) SetOverride(owner, isPriority, key, command) end
+		_G.SetOverrideBindingClick = function(owner, isPriority, key, buttonName, mouseButton)
+			SetOverride(owner, isPriority, key, "CLICK " .. buttonName .. ":" .. (mouseButton or "LeftButton"))
+		end
+		_G.ClearOverrideBindings = function(owner) Mock.overrideBindings[owner] = nil end
 		_G.SetBinding = function(key, command)
 			Mock.bindings[key:upper()] = command
 			return true

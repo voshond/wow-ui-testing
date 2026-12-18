@@ -128,3 +128,82 @@ describe("wowmock font string metrics", function()
 		assert.equals(Measured("Flash of Light", { scale = 3 }).width, text:GetStringWidth())
 	end)
 end)
+
+describe("inherited font objects", function()
+	before_each(function()
+		Mock.Install()
+	end)
+
+	it("report the font of the object they inherit", function()
+		-- Blizzard's FontStyles.xml: GameFontNormal_NoShadow inherits the SystemFont_Med1 family.
+		local file, height = GameFontNormal_NoShadow:GetFont()
+		assert.same({ [[Fonts\FRIZQT__.TTF]], 12 }, { file, height })
+		local base = CreateFont("SpecBaseFont")
+		base:SetFont([[Fonts\ARIALN.TTF]], 15, "")
+		local child = CreateFont("SpecChildFont")
+		child:SetFontObject(base)
+		assert.equals([[Fonts\ARIALN.TTF]], (child:GetFont()))
+		local text = CreateFrame("Frame"):CreateFontString(nil, "ARTWORK")
+		text:SetFontObject(child)
+		file, height = text:GetFont()
+		assert.same({ [[Fonts\ARIALN.TTF]], 15 }, { file, height })
+		child:SetFont([[Fonts\MORPHEUS.TTF]], 11, "")
+		assert.equals([[Fonts\MORPHEUS.TTF]], (text:GetFont()))
+	end)
+end)
+
+describe("font strings sized to their own text", function()
+	local MockState = require("wowproof.adapters.mock_state")
+	local Layout = require("wowproof.layout")
+	local Paint = require("wowproof.paint")
+	local Quads = require("wowproof.quads")
+	local resolve = GameFonts.Default()
+	if not (resolve and resolve([[Fonts\MORPHEUS.TTF]]) and FRIZ) then return end
+
+	-- The glyph quads `region` draws at `scale` device pixels per unit.
+	local function Glyphs(region, scale)
+		local adapter = MockState({ objects = function() return Mock.objects end, globals = _G })
+		local layout = Layout.New(adapter, { width = 400, height = 300 })
+		local quads = Paint.Render({
+			adapter = adapter, root = region:GetParent(), layout = layout, pad = 0, scale = scale,
+			context = Quads.Context, background = "#000000", fontFile = resolve,
+		}).quads
+		local count = 0
+		for _, quad in ipairs(quads) do
+			if quad.glyph then count = count + 1 end
+		end
+		return count
+	end
+
+	it("draw their whole text at any device scale", function()
+		Mock.Install()
+		Mock.textScale, Mock.fontFile = 1, nil
+		local frame = CreateFrame("Frame", nil, UIParent)
+		frame:SetPoint("TOPLEFT")
+		frame:SetSize(300, 100)
+		local cases = 0
+		for _, font in ipairs({ [[Fonts\FRIZQT__.TTF]], [[Fonts\MORPHEUS.TTF]] }) do
+			for _, size in ipairs({ 10, 14 }) do
+				for _, value in ipairs({ "43.5, 66.0", "Elwynn Forest", "Kobold Candles 3/8" }) do
+					local fit = frame:CreateFontString(nil, "ARTWORK")
+					fit:SetFont(font, size, "")
+					fit:SetWordWrap(false)
+					fit:SetShadowOffset(1, -1)
+					fit:SetPoint("TOPLEFT")
+					fit:SetText(value)
+					fit:SetWidth(fit:GetUnboundedStringWidth())
+					for _, scale in ipairs({ 1.25, 1.875, 2 }) do
+						local fitted = Glyphs(fit, scale)
+						fit:SetWidth(1000)
+						local free = Glyphs(fit, scale)
+						fit:SetWidth(fit:GetUnboundedStringWidth())
+						assert.equals(free, fitted, font .. " " .. size .. " " .. value .. " at " .. scale)
+						cases = cases + 1
+					end
+					fit:Hide()
+				end
+			end
+		end
+		assert.equals(36, cases)
+	end)
+end)

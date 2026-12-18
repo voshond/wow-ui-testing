@@ -243,10 +243,15 @@ function Context:GlyphQuad(bitmap, penX, baseline, color, alpha)
 end
 
 -- The measured layout of a font string, at the device pixel size it draws at.
+-- Glyphs at the device pixel size round their advances apart from the UI
+-- unit size the client (and wowmock) measure at: text that fits its width at
+-- the UI scale gets its bound stretched by the same ratio, so a font string
+-- sized to its own text draws all of it.
 function Context:TextLayout(region, text, rect)
 	local path = self.fontFile(text.font)
 	local effective = self.layout:Scale(region)
-	return path and Text.Layout({
+	if not path then return nil, effective end
+	local options = {
 		text = text.text,
 		file = path,
 		height = text.size or 12,
@@ -260,7 +265,19 @@ function Context:TextLayout(region, text, rect)
 		color = text.color or Paint.DEFAULT_TEXT_COLOR,
 		namedColor = self.adapter.NamedColor,
 		iconSize = function(icon, height) return self:IconSize(icon, height) end,
-	}), effective
+	}
+	local layout = Text.Layout(options)
+	if layout and layout.truncated and options.scale ~= effective then
+		local measured = {}
+		for key, value in pairs(options) do measured[key] = value end
+		measured.scale = effective
+		local atUiScale = Text.Layout(measured)
+		if atUiScale and not atUiScale.truncated and atUiScale.unbounded > 0 and layout.unbounded > atUiScale.unbounded then
+			options.width = options.width * layout.unbounded / atUiScale.unbounded
+			layout = Text.Layout(options)
+		end
+	end
+	return layout, effective
 end
 
 -- Like the client, a font string draws in passes: its shadow at the shadow
@@ -285,6 +302,8 @@ function Context:DrawText(region, rect, alpha, text)
 	local shadowX = shadow and math.floor(shadow.x * effective * scale + 0.5) / scale or 0
 	local shadowY = shadow and math.floor(-shadow.y * effective * scale + 0.5) / scale or 0
 	local pad = math.abs(shadowX) + (outline or 0) / scale + 1 / scale
+	-- A line stretched to fit (TextLayout) may run past the rect by its rounding.
+	for _, line in ipairs(layout.lines) do pad = math.max(pad, line.width * effective - rect.width + 1 / scale) end
 	self:PushClip({ left = rect.left - pad, top = rect.top - 1e6, width = rect.width + pad * 2, height = 2e6 })
 
 	local lineHeight, spacing = layout.lineHeight * effective, layout.spacing * effective

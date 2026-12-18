@@ -82,6 +82,40 @@ describe("Blizzard's world map", function()
 	end)
 end)
 
+describe("Blizzard's world map with the settings and minimap loaded", function()
+	before_each(function()
+		Mock.Install()
+		Mock.InstallUI()
+		for _, name in ipairs(Blizzard.SETTINGS_ADDONS) do Blizzard.Load(name) end
+		Blizzard.Load("Blizzard_Minimap")
+		Blizzard.LoadWorldMap()
+		Mock.collectErrors = true
+	end)
+
+	it("loads Blizzard's code untainted, so its secure wrappers exist", function()
+		assert.equals("function", type(GamepadFrameControlsManagerMixin.FrameShown))
+		ShowUIPanel(WorldMapFrame)
+		assert.is_true(WorldMapFrame:IsShown())
+		HideUIPanel(WorldMapFrame)
+		assert.is_false(WorldMapFrame:IsShown())
+		Mock.Press("M")
+		assert.is_true(WorldMapFrame:IsShown())
+		assert.same({}, Mock.errors)
+	end)
+
+	it("lets an addon's ToggleWorldMap hook hide the map", function()
+		local tainted
+		hooksecurefunc("ToggleWorldMap", function()
+			tainted = not issecure()
+			if WorldMapFrame:IsShown() then HideUIPanel(WorldMapFrame) end
+		end)
+		Mock.Press("M")
+		assert.is_true(tainted)
+		assert.is_false(WorldMapFrame:IsShown())
+		assert.same({}, Mock.errors)
+	end)
+end)
+
 describe("Blizzard's minimap at login", function()
 	before_each(function()
 		Mock.Install()
