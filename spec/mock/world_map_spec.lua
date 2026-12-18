@@ -59,7 +59,24 @@ describe("Blizzard's world map", function()
 		assert.equals(1, pins)
 	end)
 
-	it("does nothing on M before it is loaded", function()
+	it("takes quest log changes and a login with the map loaded", function()
+		Mock.collectErrors = true
+		Blizzard.LoadWorldMap()
+		State.SetQuests({ { questID = 60, title = "Kobold Candles", level = 7, header = "Elwynn Forest", uiMapID = ELWYNN,
+			x = 0.35, y = 0.55 } })
+		Mock.FireEvent("PLAYER_LOGIN")
+		Mock.FireEvent("PLAYER_ENTERING_WORLD", true, false)
+		ToggleWorldMap()
+		State.UpdateQuest(60, { isComplete = true })
+		State.RemoveQuest(60)
+		Mock.Advance(0.5)
+		assert.same({}, Mock.errors)
+		assert.is_false(IsTutorialFlagged(55))
+		Mock.tutorialFlags[55] = true
+		assert.is_true(IsTutorialFlagged(55))
+	end)
+
+		it("does nothing on M before it is loaded", function()
 		Mock.Press("M")
 		assert.is_nil(rawget(_G, "WorldMapFrame"))
 	end)

@@ -270,6 +270,19 @@ function State.SetMovement(fields)
 	elseif wasOnTaxi and not player.taxi then Fire("PLAYER_CONTROL_GAINED") end
 end
 
+--[[
+Puts another unit ("party1", "raid5", "target") at a world position, for
+UnitPosition and C_Map.GetPlayerMapPosition. A State.SetGroup member's `y`,
+`x` and `instance` fields do the same. Fires nothing: the client sends no
+event when a unit moves. nil for y clears it.
+]]
+function State.SetUnitPosition(unit, instance, y, x)
+	local record = assert(State.Get(unit), "no unit behind " .. tostring(unit))
+	assert(y == nil or (type(instance) == "number" and type(y) == "number" and type(x) == "number"),
+		"State.SetUnitPosition(unit, instance, y, x)")
+	record.instance, record.y, record.x = instance, y, x
+end
+
 -- The player's position, facing, speed, movement and best map, for specs.
 function State.GetWorld()
 	return Copy(player)
@@ -422,9 +435,19 @@ local function IsPlayer(unit)
 	return type(unit) == "string" and unit:lower() == "player"
 end
 
+-- The world position of a unit: the player's, else the one its record has.
+local function PositionOf(unit)
+	if IsPlayer(unit) then return player.instance, player.y, player.x end
+	local record = State.Get(unit)
+	if record and type(record.y) == "number" and type(record.x) == "number" then
+		return record.instance or player.instance, record.y, record.x
+	end
+end
+
 local function InstallReaders()
 	_G.UnitPosition = function(unit)
-		if IsPlayer(unit) then return player.y, player.x, 0, player.instance end
+		local instance, y, x = PositionOf(unit)
+		if instance then return y, x, 0, instance end
 	end
 	_G.GetPlayerFacing = function() return player.facing end
 	_G.IsPlayerMoving = function() return player.speed > 0 end
@@ -522,8 +545,9 @@ local function InstallReaders()
 			if IsPlayer(unit) then return player.mapID end
 		end,
 		GetPlayerMapPosition = function(uiMapID, unit)
-			local rect = IsPlayer(unit) and RectOn(uiMapID, player.instance)
-			if rect then return CreateVector2D(ToMap(rect, player.y, player.x)) end
+			local instance, y, x = PositionOf(unit)
+			local rect = instance and RectOn(uiMapID, instance)
+			if rect then return CreateVector2D(ToMap(rect, y, x)) end
 		end,
 		GetWorldPosFromMapPos = function(uiMapID, mapPosition)
 			local rect = RectAt(uiMapID, mapPosition.x, mapPosition.y)

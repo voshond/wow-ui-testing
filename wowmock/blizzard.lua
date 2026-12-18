@@ -362,13 +362,13 @@ function Blizzard.LoadWorldMap()
 		Blizzard.Load("Blizzard_ObjectAPI")
 		Blizzard.Load("Blizzard_FrameXMLUtil")
 		Blizzard.Load("Blizzard_FrameXMLBase", { files = { "PlayerMovementFrameFader.lua" } })
+		-- Its own files only, before QuestMapFrame.xml uses its templates: its TOC's Blizzard_FrameXMLBase is not needed for the mixins.
+		Blizzard.Load("Blizzard_POIButton", { files = { "POIButtonHighlightManager.lua", "POIButtonUtil.lua", "POIButton.lua",
+			"POIButton.xml", "POIButtonOwner.lua", "POIButtonOwner.xml" } })
 		Blizzard.Load("Blizzard_UIPanels_Game", { files = { "Shared/WorldMapPOIQuantizer.lua", "Mainline/WorldMapBountyBoard.lua",
 			"Camelot/QuestMapFrameOverrides.lua", "Mainline/QuestMapFrame.lua", "Mainline/QuestMapFrame.xml" } })
 		Blizzard.Load("Blizzard_FrameXML", { files = { "Mainline/NavigationBar.lua", "Mainline/NavigationBar.xml" } })
 		Blizzard.Load("Blizzard_ChatFrameBase", { files = { "Shared/SlashCommandsRegistry.lua", "Shared/SlashCommands.lua" } })
-		-- Its own files only: its TOC's Blizzard_FrameXMLBase is not needed for the mixins.
-		Blizzard.Load("Blizzard_POIButton", { files = { "POIButtonHighlightManager.lua", "POIButtonUtil.lua", "POIButton.lua",
-			"POIButton.xml", "POIButtonOwner.lua", "POIButtonOwner.xml" } })
 		Blizzard.Load("Blizzard_WorldMap")
 	end)
 	-- The micro menu (Blizzard_MicroMenu) is not loaded: the map's calls to
