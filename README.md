@@ -245,6 +245,17 @@ Mock.Advance(2.5)
   quad counterclockwise around its origin. Like the
   client, `GetRect` and anchors ignore animations, and children move and
   scale with their parent.
+- Geometry comes from the anchors, like the client's. `GetWidth`,
+  `GetHeight` and `GetSize` return the size the anchors give on an axis they
+  span (two anchors on different sides of it, or `SetAllPoints`), else the
+  stored size. `UIParent` and `WorldFrame` have the screen's size
+  (`Mock.SCREEN`, 1920x1080). The rects (`GetRect`, `GetLeft`, ...) share
+  one layout until a widget setter, a new object or a frame step changes it.
+- `OnSizeChanged` fires at once for `SetSize` and its kin, except inside an
+  `OnLoad`. Each frame step ends with a layout pass (`Mock.LayoutPass`): a
+  shown frame whose anchored size changed, or whose size an `OnLoad` set,
+  gets `OnSizeChanged` then, as the client's layout does. Anchoring alone,
+  as in an XML load, fires nothing until that pass.
 - Widgets keep their state in `obj.__state` and record unimplemented calls in
   `obj.__calls`; `wowproof.adapters.mock_state` renders them. Setters the
   mock implemented after v0.1.8 (`EnableMouse`, `SetMultiLine`,

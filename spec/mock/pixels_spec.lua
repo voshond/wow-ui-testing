@@ -235,7 +235,8 @@ describe("wowproof pixels and small widgets on wowmock", function()
 			local panel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
 			panel:SetAllPoints()
 			panel:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 8 })
-			assert.equals(0, panel.TopEdge.__state.texCoords[2])
+			-- Anchored on all sides, the panel already reports the layout's size.
+			assert.equals(40 / 8 - 2 - 0.0625, panel.TopEdge.__state.texCoords[2])
 			Render(panel)
 			-- 40 units over 8-unit edges repeat 40 / 8 - 2 - 0.0625 times.
 			assert.equals(40 / 8 - 2 - 0.0625, panel.TopEdge.__state.texCoords[2])

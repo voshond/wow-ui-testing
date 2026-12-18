@@ -69,6 +69,10 @@ Mock.Methods = Methods
 local REGION_TYPES = { Texture = true, Line = true, FontString = true, MaskTexture = true }
 
 local registry -- all created objects, reset per Mock.Install()
+-- The screen layout geometry reads (ScreenLayout), until something changes:
+-- any widget call but a read, a new object, a frame step or Mock.Install.
+local layoutCache
+local function Relayout() layoutCache = nil end
 
 --[[
 Recorded calls. A widget keeps them in a flat log (obj.__log: method, argument
@@ -127,6 +131,7 @@ local function NewObject(objectType, parent, name)
 	}, ObjectMT)
 	registry[#registry + 1] = obj
 	obj.__state.index = #registry
+	Relayout()
 	if parent and parent.__state then
 		parent.__state.kids = parent.__state.kids or {}
 		parent.__state.kids[obj] = true
@@ -395,7 +400,9 @@ local wrappers = {}
 local function Wrapped(key)
 	local wrapper = wrappers[key]
 	if not wrapper then
+		local reads = key:find("^Get") or key:find("^Is") or key:find("^Has") or key:find("^Can")
 		wrapper = function(self, ...)
+			if not reads then Relayout() end
 			if CheckMethod(self, key, ...) then return end
 			if callCounts or msPerCall then CountCall(self, key) end
 			local impl = Methods[key]
@@ -541,7 +548,7 @@ function Methods:HookScript(name, fn)
 end
 -- An intrinsic's handlers with intrinsicOrder (wowmock/xml.lua) run before
 -- or after the frame's own, which SetScript doesn't replace.
-function Methods:RunScript(name, ...)
+local function RunScriptNow(self, name, ...)
 	local wrapper = self.__state.secureWrappers and self.__state.secureWrappers[name]
 	if wrapper then Mock.RunRestrictedSnippet(wrapper.header, wrapper.body, self, ...) end
 	local intrinsic = self.__state.intrinsicScripts and self.__state.intrinsicScripts[name] or {}
@@ -553,6 +560,16 @@ function Methods:RunScript(name, ...)
 	end
 	if fn then Mock.RunTainted(Dispatch, fn, self, ...) end
 	Mock.RunTainted(Dispatch, intrinsic.postcall, self, ...)
+end
+-- OnLoad scripts running: size changes in them wait for the layout pass.
+local loading = 0
+function Methods:RunScript(name, ...)
+	if name ~= "OnLoad" then return RunScriptNow(self, name, ...) end
+	loading = loading + 1
+	local results = { pcall(RunScriptNow, self, name, ...) }
+	loading = loading - 1
+	if not results[1] then error(results[2], 0) end
+	return unpack(results, 2, table.maxn(results))
 end
 
 function Methods:Show()
@@ -621,6 +638,7 @@ function Methods:SetParent(parent)
 		parent.__state.kids[self] = true
 	end
 	self.__state.parent = parent
+	Relayout()
 	-- Like the client, a reparented frame moves to its new parent's level + 1
 	-- (its level when it uses its parent's level).
 	local level = parent and rawget(parent, "__state") and parent.__state.level
@@ -634,8 +652,13 @@ local function Resize(self, width, height)
 	local s = self.__state
 	local changed = s.width ~= width or s.height ~= height
 	s.width, s.height = width, height
+	Relayout()
 	if not changed or Mock.HasLayoutAspect(self) then return end
-	if s.scripts.OnSizeChanged then
+	-- Like the client's layout pass, a size set while frames load (OnLoad)
+	-- reaches OnSizeChanged at the next frame step (Mock.LayoutPass).
+	if loading > 0 then
+		s.sizePending = true
+	elseif s.scripts.OnSizeChanged then
 		Dispatch(s.scripts.OnSizeChanged, self, width, height)
 	end
 end
@@ -661,10 +684,38 @@ function Methods:SetHeight(height)
 	CheckTextureDimensions(self, height)
 	Resize(self, self.__state.width, height)
 end
-function Methods:GetSize() return self.__state.width, self.__state.height end
-function Methods:GetWidth() return self.__state.width end
-function Methods:GetHeight() return self.__state.height end
-function Methods:SetScale(scale) self.__state.scale = scale end
+-- The sides of a region's anchors: { x = { L = true, ... }, y = { T = true, ... } }.
+local X_SIDES = { LEFT = "L", TOPLEFT = "L", BOTTOMLEFT = "L", RIGHT = "R", TOPRIGHT = "R", BOTTOMRIGHT = "R" }
+local Y_SIDES = { TOP = "T", TOPLEFT = "T", TOPRIGHT = "T", BOTTOM = "B", BOTTOMLEFT = "B", BOTTOMRIGHT = "B" }
+-- Whether the anchors set the width and the height: two anchors on different
+-- sides (or the centre) of that axis, or SetAllPoints.
+local function AnchoredAxes(self)
+	local xs, ys, nx, ny = {}, {}, 0, 0
+	for _, p in ipairs(self.__state.points) do
+		if p[1] == "ALL" then return true, true end
+		local x, y = X_SIDES[p[1]] or "C", Y_SIDES[p[1]] or "M"
+		if not xs[x] then xs[x], nx = true, nx + 1 end
+		if not ys[y] then ys[y], ny = true, ny + 1 end
+	end
+	return nx > 1, ny > 1
+end
+Mock.AnchoredAxes = AnchoredAxes
+local ScreenRect
+-- Like the client, a size the anchors set wins over the stored one.
+function Methods:GetSize()
+	local s = self.__state
+	local byWidth, byHeight = AnchoredAxes(self)
+	if not (byWidth or byHeight) then return s.width, s.height end
+	local left, _, width, height = ScreenRect(self)
+	if not left then return s.width, s.height end
+	return byWidth and width or s.width, byHeight and height or s.height
+end
+function Methods:GetWidth() return (Methods.GetSize(self)) end
+function Methods:GetHeight() return select(2, Methods.GetSize(self)) end
+function Methods:SetScale(scale)
+	self.__state.scale = scale
+	Relayout()
+end
 function Methods:GetScale() return self.__state.scale or 1 end
 -- Like the client: the own scale times every parent's, up to a region that
 -- ignores its parent's scale.
@@ -704,11 +755,13 @@ function Methods:SetPoint(point, relativeTo, relativePoint, x, y)
 		end
 	end
 	points[#points + 1] = { point, relativeTo, relativePoint or point, x or 0, y or 0 }
+	Relayout()
 end
 function Methods:SetAllPoints(relativeTo)
 	relativeTo = Relative(relativeTo)
 	CheckLayoutAspect(self, relativeTo, "SetAllPoints")
 	self.__state.points = { { "ALL", relativeTo } }
+	Relayout()
 end
 -- A line's ends anchor like points: relativePoint on relativeTo (its parent
 -- when nil), moved by the offset. ClearAllPoints drops them.
@@ -727,7 +780,10 @@ end
 -- Like the client, a line is 1 unit thick until SetThickness.
 function Methods:SetThickness(thickness) self.__state.thickness = thickness end
 function Methods:GetThickness() return self.__state.thickness or 1 end
-function Methods:ClearAllPoints() self.__state.points, self.__state.startPoint, self.__state.endPoint = {}, nil, nil end
+function Methods:ClearAllPoints()
+	self.__state.points, self.__state.startPoint, self.__state.endPoint = {}, nil, nil
+	Relayout()
+end
 function Methods:GetNumPoints() return #self.__state.points end
 -- Like the client, an anchor without a relative region is on the parent.
 function Methods:GetPoint(index)
@@ -830,7 +886,7 @@ function Methods:UnlockHighlight() self.__state.highlightLocked = false end
 Mock.SCREEN = { width = 1920, height = 1080 }
 -- One layout of the current anchors, with the screen height. Resolve many
 -- rects on one layout: it keeps what it resolved.
-local function ScreenLayout()
+local function NewScreenLayout()
 	local Layout = require("wowproof.layout")
 	local adapter = require("wowproof.adapters.mock_state")({
 		isSecret = Mock.IsSecret,
@@ -841,6 +897,10 @@ local function ScreenLayout()
 	local width, height = UIParent.__state.width, UIParent.__state.height
 	if width == 0 or height == 0 then width, height = Mock.SCREEN.width, Mock.SCREEN.height end
 	return Layout.New(adapter, { width = width, height = height }), height
+end
+local function ScreenLayout()
+	if not layoutCache then layoutCache = { NewScreenLayout() } end
+	return layoutCache[1], layoutCache[2]
 end
 Mock.ScreenLayout = ScreenLayout
 
@@ -854,7 +914,7 @@ local function LayoutRect(layout, height, region)
 end
 Mock.LayoutRect = LayoutRect
 
-local function ScreenRect(region)
+function ScreenRect(region)
 	local layout, screenHeight = ScreenLayout()
 	local left, bottom, width, height, scale = LayoutRect(layout, screenHeight, region)
 	if not left then return nil end
@@ -2167,6 +2227,31 @@ end
 -- moves the player (State.SetSpeed), runs the C_Timer.After callbacks that
 -- came due, the OnUpdate scripts of visible frames, the animation groups
 -- playing on visible regions, then the Mock.OnStep hooks.
+--[[
+The client's layout pass, once a frame step: every shown frame with an
+OnSizeChanged script whose anchors set its size gets it when that size
+changed since the last pass (or from its stored size, the first time), and
+so does one whose size an OnLoad set. Anchoring alone, as in an XML load,
+fires nothing until then.
+]]
+function Mock.LayoutPass()
+	for _, obj in ipairs(registry) do
+		local s = obj.__state
+		local onSizeChanged = s.scripts and s.scripts.OnSizeChanged
+		if onSizeChanged and not Mock.IsAnimationObject(obj) and ShownChain(obj) and not Mock.HasLayoutAspect(obj) then
+			local byWidth, byHeight = AnchoredAxes(obj)
+			local width, height = Methods.GetSize(obj)
+			local last = s.laidOut or { s.width, s.height }
+			local moved = (byWidth or byHeight) and not Mock.IsSecret(width) and not Mock.IsSecret(height)
+				and (width ~= last[1] or height ~= last[2])
+			if moved or s.sizePending then
+				s.laidOut, s.sizePending = { width, height }, nil
+				Dispatch(onSizeChanged, obj, width, height)
+			end
+		end
+	end
+end
+
 function Mock.Advance(seconds, step)
 	assert(type(seconds) == "number" and seconds >= 0, "Mock.Advance(seconds[, step])")
 	local steps = math.ceil(seconds / (step or 0.1) - 1e-9)
@@ -2183,6 +2268,8 @@ function Mock.Advance(seconds, step)
 			if onUpdate and not Mock.IsAnimationObject(obj) and ShownChain(obj) then Dispatch(onUpdate, obj, elapsed) end
 		end
 		Mock.StepAnimations(elapsed)
+		Relayout()
+		Mock.LayoutPass()
 		for _, hook in ipairs({ unpack(stepHooks) }) do hook(elapsed, Mock.frame) end
 	end
 end
@@ -2515,6 +2602,7 @@ function Mock.Install()
 	local function Chat(...) Mock.messages[#Mock.messages + 1] = { ... } end
 	_G.print = Chat
 	registry = {}
+	Relayout()
 	Mock.objects = registry
 	Mock.time = 100
 	Mock.frame = 0
@@ -2649,6 +2737,9 @@ function Mock.Install()
 	_G.C_UIColor = { GetColors = ClientData.Colors }
 	_G.WorldFrame = NewObject("Frame", nil, "WorldFrame")
 	_G.UIParent = NewObject("Frame", nil, "UIParent")
+	-- Like the client, UIParent (and WorldFrame) fill the screen.
+	UIParent.__state.width, UIParent.__state.height = Mock.SCREEN.width, Mock.SCREEN.height
+	WorldFrame.__state.width, WorldFrame.__state.height = Mock.SCREEN.width, Mock.SCREEN.height
 	_G.Minimap = NewObject("Minimap", UIParent, "Minimap")
 	Minimap:SetSize(140, 140)
 	_G.UISpecialFrames = {}
