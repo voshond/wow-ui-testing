@@ -237,6 +237,10 @@ The mirror stops at 10.0, so newer art (most atlas sheets) comes from
 [wago.tools](https://wago.tools)' CASC download, pinned to one client build.
 `wowproof.blp` decodes the BLP2 files (uncompressed, palette and DXT1/3/5),
 and ImageMagick writes the PNG. It caches under `<dir>/casc-<build>/`.
+Give it `fileID = require("wowmock.clientdata").FileID` and it resolves
+Interface paths too: files the mirror lacks, such as Forever's own art,
+then come from the client by their file ID. The path must be in the lib's
+file table or one the host added (`ClientData.Add`).
 
 `assets.atlases` maps an atlas name to `{ file, width, height, left, right,
 top, bottom, tilesH, tilesV }`, the fields of `C_Texture.GetAtlasInfo`, with
