@@ -63,6 +63,31 @@ The largest consumer suite measured (1241 specs, one spec file at 3.7 GB)
 peaks at 3.7 GB in total that way. Without the cap, `-j` starts one worker per
 CPU and can run the machine out of memory.
 
+### Workers on another machine
+
+`--remote HOST[:N]` adds N workers on another machine over ssh, next to the
+local `-j` workers. Without N, the host gets one worker per CPU. Use
+`WOWTEST_REMOTE` instead of the option when a wrapper script starts the run:
+
+```sh
+luajit wowtest/cli.lua -j 4 --remote arch:16
+WOWTEST_REMOTE=arch:16 luajit tests/run.lua -j 4
+```
+
+The run copies the project with rsync to
+`~/.cache/wowtest-remote/<name>-<hash>/` on the host. It also copies the
+library when it is outside the project (`WUT_DIR`). The copy leaves out
+`.git`, `.proof`, `.proof-art` and the Blizzard source, and the host keeps its
+own copy of that source. Workers on the host and on this machine claim spec
+files from one queue. The host takes the slowest files first and this machine
+takes the fastest first. A copy that no run used for 14 days is deleted.
+
+The host needs ssh key login without a prompt, rsync and luajit. Each remote
+worker runs under `nice`, in a systemd scope capped at `WOWTEST_REMOTE_MEMORY`
+(default `3G`) when the host has `systemd-run`. When the host does not answer,
+the run prints a WARNING and runs every file here. When a remote worker fails
+without a result, a second worker runs its file again, and that worker slot stops.
+
 ## Configuring wowtest
 
 `wowtest/cli.lua` reads `wut.config.lua` (or `tests/wut.config.lua`, or the

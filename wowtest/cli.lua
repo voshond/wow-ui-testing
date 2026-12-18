@@ -10,6 +10,7 @@ local Config = require("wowtest.config")
 local Filter = require("wowtest.filter")
 local Suite = require("wowtest.suite")
 local Times = require("wowtest.times")
+local Remote = require("wowtest.remote")
 local Quote = Config.Quote
 
 local ok, options = pcall(Args.Parse, arg)
@@ -185,9 +186,33 @@ if jobs == 0 then
 	jobs = tonumber(Lines("nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1")[1]) or 1
 end
 
-local parallel = jobs and jobs > 1 and #files > 1
+local remotesOk, remotes = pcall(Remote.List, options.remotes, os.getenv("WOWTEST_REMOTE"))
+if not remotesOk then
+	io.stderr:write(remotes, "\n")
+	os.exit(2)
+end
+local parallel = (jobs and jobs > 1 or #remotes > 0) and #files > 1
+local dir = parallel and Lines("mktemp -d")[1]
+local ready = {}
+local cwd = Lines("pwd")[1]
+local libRoot = LIB_ROOT:sub(1, 1) == "/" and LIB_ROOT or cwd .. "/" .. LIB_ROOT
+if parallel then
+	for index, remote in ipairs(remotes) do
+		local prepared, reason = Remote.Prepare(remote, cwd, libRoot, dir, index)
+		if prepared then
+			ready[#ready + 1] = remote
+		else
+			-- Loud on purpose: the run goes on, slower, with the local workers only.
+			print(string.format("WARNING: remote %s takes no workers (%s); running its share here", remote.host, reason))
+			Remote.Close(remote)
+		end
+	end
+end
+jobs = jobs or 1
+local placement = string.format("%d processes", jobs)
+for _, remote in ipairs(ready) do placement = placement .. string.format(" + %d on %s", remote.jobs, remote.host) end
 print(string.format("Running %d spec file%s%s", #files, #files == 1 and "" or "s",
-	parallel and string.format(" in %d processes", jobs) or ""))
+	parallel and " in " .. placement or ""))
 io.flush()
 
 local results, passed, failed, failures = {}, 0, 0, {}
@@ -199,7 +224,6 @@ local function Collect(result)
 end
 
 if parallel then
-	local dir = Lines("mktemp -d")[1]
 	local order = {}
 	for index, key in ipairs(files) do
 		local handle = io.open(Config.SpecPath(config, key))
@@ -207,18 +231,76 @@ if parallel then
 		handle:close()
 	end
 	Times.Order(order, Times.Load(Times.Path(configFile)))
-	local list = io.open(dir .. "/files", "w")
-	for _, entry in ipairs(order) do list:write(dir, "/", entry.index, ".lua ", entry.key, "\n") end
-	list:close()
-	local forward = { "--config", Quote(configFile) }
-	for _, text in ipairs(options.names) do forward[#forward + 1] = "-t " .. Quote(text) end
-	for _, tag in ipairs(options.tags) do forward[#forward + 1] = "--tag " .. Quote(tag) end
-	-- Each worker leaves its exit status next to its result. Status 255 makes
-	-- xargs start no more workers once one was killed by a signal.
-	local child = Quote(INTERPRETER) .. " " .. Quote(SCRIPT) .. " " .. table.concat(forward, " ")
-		.. ' --child "$0" "$1"; code=$?; echo $code > "$0.exit"; [ $code -le 128 ] || exit 255'
+	-- Workers claim files from one queue, slowest first. With remotes, the
+	-- local workers take it from the other end, so the bigger host gets the
+	-- long files and the two meet in the middle.
+	local function WriteList(name, first, last, step)
+		local list = io.open(dir .. "/" .. name, "w")
+		for i = first, last, step do list:write(dir, "/", order[i].index, ".lua ", order[i].key, "\n") end
+		list:close()
+	end
+	WriteList("files", 1, #order, 1)
+	WriteList("reversed", #order, 1, -1)
+	local function Forward(map)
+		local forward = { "--config", Quote(map(configFile)) }
+		for _, text in ipairs(options.names) do forward[#forward + 1] = "-t " .. Quote(text) end
+		for _, tag in ipairs(options.tags) do forward[#forward + 1] = "--tag " .. Quote(tag) end
+		return table.concat(forward, " ")
+	end
+	-- One sh loop per worker slot: it claims a file (mkdir is atomic), runs it
+	-- and leaves the exit status next to the result. A local worker killed by
+	-- a signal stops the run: no slot claims another file. A remote worker that
+	-- fails without a result hands its file back once and ends its slot; the
+	-- local slots wait for the remote ones, so they run what comes back.
+	local slot = [[
+dir="$1" list="$2" mark="$3"
+run() { %s; }
+while :; do
+	claimed=
+	while read -r result key; do
+		[ -e "$dir/stop" ] && break 2
+		mkdir "$result.claim" 2>/dev/null || continue
+		claimed=1
+		run "$result" "$key"; code=$?
+		%s
+	done < "$dir/$list"
+	[ -n "$claimed" ] && continue
+	[ -n "$mark" ] && break
+	set -- "$dir"/remote.*
+	[ -e "$1" ] || break
+	sleep 1
+done
+[ -z "$mark" ] || rm -f "$dir/$mark"
+]]
+	local localSlot = string.format(slot,
+		Quote(INTERPRETER) .. " " .. Quote(SCRIPT) .. " " .. Forward(function(path) return path end)
+			.. ' --child "$1" "$2"',
+		'echo $code > "$result.exit"; [ $code -le 128 ] || touch "$dir/stop"')
+	local remoteFailed = [[
+		if [ $code -eq 0 ]; then echo 0 > "$result.exit"
+		elif [ ! -e "$result.retry" ]; then
+			touch "$result.retry"; rm -f "$result.part"; rmdir "$result.claim"
+			echo "wowtest: $key failed on %s (status $code); another worker runs it again" >&2
+			break 2
+		else echo $code > "$result.exit"; fi]]
+	local commands = {}
+	for index, remote in ipairs(ready) do
+		local function Map(path) return Remote.Map(path, cwd, libRoot) end
+		local child = INTERPRETER:match("([^/]+)$") .. " " .. Quote(Map(SCRIPT)) .. " " .. Forward(Map)
+		for n = 1, remote.jobs do
+			local script = string.format(slot, Remote.ChildCommand(remote, n, child), remoteFailed:format(remote.host))
+			local mark = "remote." .. index .. "." .. n
+			io.open(dir .. "/" .. mark, "w"):close()
+			commands[#commands + 1] = "sh -c " .. Quote(script) .. " slot " .. Quote(dir) .. " files " .. mark .. " &"
+		end
+	end
+	for _ = 1, jobs do
+		commands[#commands + 1] = "sh -c " .. Quote(localSlot) .. " slot " .. Quote(dir) .. " "
+			.. (#ready > 0 and "reversed" or "files") .. " '' &"
+	end
 	IgnoreTerm()
-	os.execute(string.format("xargs -P %d -L 1 sh -c %s < %s", jobs, Quote(child), Quote(dir .. "/files")))
+	os.execute(table.concat(commands, "\n") .. "\nwait")
+	for _, remote in ipairs(ready) do Remote.Close(remote) end
 	for index, key in ipairs(files) do
 		local result = dir .. "/" .. index .. ".lua"
 		local chunk = loadfile(result)
@@ -229,6 +311,7 @@ if parallel then
 			local code = exit and tonumber(exit:read("*l"))
 			if exit then exit:close() end
 			local reason = not code and "did not run: the run stopped after a worker was killed"
+				or code == 255 and "did not finish: its remote worker failed twice (ssh status 255)"
 				or code > 128 and string.format("did not finish: its worker was killed by signal %d%s", code - 128,
 					code == 137 and " (SIGKILL, from a memory cap or the OOM killer)" or "")
 				or string.format("did not finish: its worker exited with status %d before it reported a result", code)
