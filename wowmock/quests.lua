@@ -37,6 +37,8 @@ local log -- quest records in log order
 local watches -- questID -> Enum.QuestWatchType
 local completed -- questID -> true: handed in
 local selected -- the selected questID, 0 for none
+local abandon -- the questID C_QuestLog.SetAbandonQuest took, 0 for none
+local poiMapID -- the map C_QuestLog.SetMapForQuestPOIs set, or nil
 local superTracked -- { questID, userWaypoint }
 local pushed -- questLogIndex arguments QuestLogPushQuest got, in order
 
@@ -380,6 +382,66 @@ local function InstallReaders()
 		GetMaxNumQuestsCanAccept = function()
 			return Constants.QuestLogConstsMainlineCamelot.MAXIMUM_NUM_QUESTS_LOG_CAN_ACCEPT
 		end,
+		GetNumQuestObjectives = function(questID) return #(Detail(questID).objectives or {}) end,
+		ReadyForTurnIn = function(questID) return Detail(questID).isComplete == true end,
+		IsRepeatableQuest = function(questID) return Detail(questID).frequency ~= nil end,
+		-- The client has every quest's data: it answers on the next frame.
+		RequestLoadQuestByID = function(questID)
+			C_Timer.After(0, function() Fire("QUEST_DATA_LOAD_RESULT", questID, true) end)
+		end,
+		GetHeaderIndexForQuest = function(questID)
+			local header
+			for index, row in ipairs(Rows()) do
+				if row.header then header = index end
+				if row.quest and row.quest.questID == questID then return row.quest.header and header or nil end
+			end
+		end,
+		-- The quest the abandon dialog asks about; abandoning goes through State.RemoveQuest.
+		GetAbandonQuest = function() return abandon end,
+		SetAbandonQuest = function() abandon = selected end,
+		GetAbandonQuestItems = function() return {} end,
+		GetQuestAdditionalHighlights = function() return 0, false, false, false, false end,
+		GetQuestDetailsTheme = function() return nil end,
+		GetQuestLogPortraitGiver = function() return nil end,
+		DoesQuestAwardReputationWithFaction = function() return false end,
+		GetRequiredMoney = function(questID) return Detail(questID).requiredMoney or 0 end,
+		-- The quests are plain ones: no world quest, threat, calling, bounty or account quest.
+		IsQuestTask = function() return false end,
+		IsWorldQuest = function() return false end,
+		IsQuestBounty = function() return false end,
+		IsEliteQuest = function(questID)
+			local tag = Detail(questID).tag
+			return tag ~= nil and tag.isElite == true
+		end,
+		QuestCanHaveWarModeBonus = function() return false end,
+		QuestContainsFirstTimeRepBonusForPlayer = function() return false end,
+		GetQuestRewardCurrencies = function() return {} end,
+		AddWorldQuestWatch = function() return false end,
+		RemoveWorldQuestWatch = function() return false end,
+		IsThreatQuest = function() return false end,
+		IsQuestCalling = function() return false end,
+		IsAccountQuest = function() return false end,
+		IsQuestReplayable = function() return false end,
+		IsQuestDisabledForSession = function() return false end,
+		IsQuestFlaggedCompletedOnAccount = function() return false end,
+		QuestIgnoresAccountCompletedFiltering = function() return false end,
+		IsQuestCriteriaForBounty = function() return false end,
+		HasActiveThreats = function() return false end,
+		GetActiveThreatMaps = function() return {} end,
+		GetBountiesForMapID = function() return nil end,
+		GetBountySetInfoForMapID = function() return nil end,
+		GetZoneStoryInfo = function() return nil end,
+		-- No quest leads through waypoints to its goal.
+		GetNextWaypoint = function() return nil end,
+		GetNextWaypointForMap = function() return nil end,
+		GetNextWaypointText = function() return nil end,
+		-- The map QuestMapUpdateAllQuests counts the quests of.
+		SetMapForQuestPOIs = function(uiMapID) poiMapID = uiMapID end,
+		UpdateCampaignHeaders = function() end,
+		-- Stand-in: the log's size, hidden quests included, is the accept limit too.
+		GetMaxNumQuests = function()
+			return Constants.QuestLogConstsMainlineCamelot.MAXIMUM_NUM_QUESTS_LOG_CAN_ACCEPT
+		end,
 	}
 
 	-- The selected quest's details; the reward readers also take a questID.
@@ -398,6 +460,24 @@ local function InstallReaders()
 	_G.GetQuestLogRewardMoney = function(questID) return Detail(questID).money or 0 end
 	_G.GetQuestLogRewardXP = function(questID) return Detail(questID).xp or 0 end
 	_G.GetQuestLogIndexByID = IndexOf
+	-- The quest POIs of the SetMapForQuestPOIs map: how many quests are on it.
+	_G.QuestMapUpdateAllQuests = function()
+		return poiMapID and #C_QuestLog.GetQuestsOnMap(poiMapID) or 0
+	end
+	_G.QuestPOIUpdateIcons = function() end
+	-- The client has every quest's data at hand: nothing loads later.
+	_G.HaveQuestData = function() return true end
+	_G.HaveQuestRewardData = function() return true end
+	-- A log entry's objectives, the legacy way: text, type, finished.
+	_G.GetNumQuestLeaderBoards = function(questLogIndex)
+		local quest = questLogIndex and QuestAt(questLogIndex) or Detail()
+		return #(quest.objectives or {})
+	end
+	_G.GetQuestLogLeaderBoard = function(index, questLogIndex)
+		local quest = questLogIndex and QuestAt(questLogIndex) or Detail()
+		local objective = (quest.objectives or {})[index]
+		if objective then return objective.text or "", objective.type or "monster", objective.finished == true end
+	end
 	_G.GetQuestLink = function(questID)
 		local quest = Find(questID)
 		if quest then return ("|cffffff00|Hquest:%d:%d|h[%s]|h|r"):format(questID, quest.level or 0, quest.title) end
@@ -418,17 +498,65 @@ local function InstallReaders()
 		IsSuperTrackingUserWaypoint = function() return superTracked.userWaypoint end,
 		IsSuperTrackingAnything = function() return superTracked.questID ~= 0 or superTracked.userWaypoint end,
 		ClearAllSuperTracked = function() SetSuperTracked(0, false) end,
+		-- Only quests and the user waypoint: no map pin, vignette, content or corpse.
+		GetHighestPrioritySuperTrackingType = function()
+			if superTracked.userWaypoint then return Enum.SuperTrackingType.UserWaypoint end
+			if superTracked.questID ~= 0 then return Enum.SuperTrackingType.Quest end
+		end,
+		GetSuperTrackedMapPin = function() return nil end,
+		GetSuperTrackedVignette = function() return nil end,
+		GetSuperTrackedContent = function() return nil end,
+		IsSuperTrackingMapPin = function() return false end,
+		IsSuperTrackingContent = function() return false end,
+		IsSuperTrackingCorpse = function() return false end,
+		-- The mock keeps no map pin, vignette or content target: tracking one
+		-- only stops tracking a quest or the waypoint.
+		SetSuperTrackedMapPin = function() SetSuperTracked(0, false) end,
+		SetSuperTrackedVignette = function() SetSuperTracked(0, false) end,
+		SetSuperTrackedContent = function() SetSuperTracked(0, false) end,
+		ClearSuperTrackedMapPin = function() end,
+		GetSuperTrackedItemName = function() return nil end,
 	}
-	_G.C_QuestInfoSystem = { GetQuestClassification = function(questID) return Classification(Find(questID)) end }
+	_G.C_QuestInfoSystem = {
+		GetQuestClassification = function(questID) return Classification(Find(questID)) end,
+		GetQuestHasShortExpirationWarning = function() return false end,
+		HasQuestRewardCurrencies = function() return false end,
+		GetQuestLogRewardFavor = function() return 0 end,
+	}
+	-- How hard a quest is for the player, by its difficulty level, as
+	-- GetCreatureDifficultyColor grades levels.
+	_G.C_PlayerInfo = _G.C_PlayerInfo or {}
+	C_PlayerInfo.GetContentDifficultyQuestForPlayer = function(questID)
+		local D = Enum.RelativeContentDifficulty
+		local levelDiff = DifficultyLevel(Detail(questID)) - UnitLevel("player")
+		if levelDiff >= 5 then return D.Impossible end
+		if levelDiff >= 3 then return D.Difficult end
+		if levelDiff >= -4 then return D.Fair end
+		if -levelDiff <= UnitQuestTrivialLevelRange("player") then return D.Easy end
+		return D.Trivial
+	end
+	C_PlayerInfo.IsPlayerNPERestricted = function() return false end
+	-- Forever has no covenant callings: a request finds none and fires nothing.
+	_G.C_CovenantCallings = {
+		AreCallingsUnlocked = function() return false end,
+		RequestCallings = function() end,
+	}
+	-- No party quest session (Blizzard's quest log asks).
+	_G.C_QuestSession = { Exists = function() return false end, CanStart = function() return false end }
 	_G.C_CurrencyInfo = _G.C_CurrencyInfo or {}
 	C_CurrencyInfo.GetCoinTextureString = CoinTextureString
+	-- No currencies: quests reward items, money and XP only.
+	C_CurrencyInfo.GetCurrencyInfo = function() return nil end
+	C_CurrencyInfo.IsCurrencyContainer = function() return false end
+	C_CurrencyInfo.GetFactionGrantedByCurrency = function() return nil end
+	C_CurrencyInfo.DoesWarModeBonusApply = function() return false end
 end
 
 -- Resets the quest log for `mock` (Mock.Install): no quests, watches,
 -- super-tracking or completed quests.
 function Quests.Install(mock)
 	Mock = mock
-	log, watches, completed, selected, pushed = {}, {}, {}, 0, {}
+	log, watches, completed, selected, abandon, pushed, poiMapID = {}, {}, {}, 0, 0, {}, nil
 	superTracked = { questID = 0, userWaypoint = false }
 	InstallReaders()
 end

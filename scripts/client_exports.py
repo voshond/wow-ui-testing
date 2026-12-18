@@ -30,12 +30,20 @@ BLIZZARD_ADDONS = (
     "Blizzard_Minimap", "Blizzard_GamepadSmartNavigation", "Blizzard_StaticPopup", "Blizzard_ItemButton",
     "Blizzard_AutoComplete", "Blizzard_MoneyFrame", "Blizzard_AccessibilityTemplates", "Blizzard_GameMenuEsc",
     "Blizzard_GamepadSharedUtility", "Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager",
+    "Blizzard_Settings_Shared", "Blizzard_WorldMap", "Blizzard_MapCanvas", "Blizzard_SharedMapDataProviders",
+    "Blizzard_POIButton", "Blizzard_FrameXMLUtil", "Blizzard_ObjectAPI", "Blizzard_GamepadSoftCursor",
 )
-# Files of Blizzard addons the mock loads only in part (wowmock/blizzard.lua: DIALOG_FILES, LoadTradeFrame).
+# Files of Blizzard addons the mock loads only in part (wowmock/blizzard.lua: DIALOG_FILES, LoadTradeFrame,
+# LoadWorldMap).
 BLIZZARD_FILES = (
     "Blizzard_StaticPopup_Game/GameDialog.*", "Blizzard_StaticPopup_Game/Mainline/GameDialog.*",
     "Blizzard_UIPanels_Game/Mainline/TradeFrame.*", "Blizzard_FrameXMLUtil/Camelot/NameUtil.lua",
     "Blizzard_UnitFrame/Mainline/UnitFrame.lua",
+    # LoadWorldMap's.
+    "Blizzard_UIPanels_Game/Shared/WorldMapPOIQuantizer.lua", "Blizzard_UIPanels_Game/Mainline/WorldMapBountyBoard.lua",
+    "Blizzard_UIPanels_Game/Camelot/QuestMapFrameOverrides.lua", "Blizzard_UIPanels_Game/Mainline/QuestMapFrame.*",
+    "Blizzard_FrameXML/Mainline/NavigationBar.*", "Blizzard_FrameXMLBase/PlayerMovementFrameFader.lua",
+    "Blizzard_ChatFrameBase/Shared/SlashCommandsRegistry.lua", "Blizzard_ChatFrameBase/Shared/SlashCommands.lua",
 )
 
 

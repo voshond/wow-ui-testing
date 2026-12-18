@@ -93,11 +93,21 @@ local function Allowed(tags)
 	return true
 end
 
+-- The TOC of the addon folder `name`: its plain TOC, else its family's
+-- (Blizzard_WorldMap ships only Blizzard_WorldMap_Mainline.toc), or nil.
+local function TocPath(name)
+	for _, file in ipairs({ name .. ".toc", name .. "_" .. Blizzard.family .. ".toc" }) do
+		local path = Blizzard.dir .. "/" .. name .. "/" .. file
+		if Exists(path) then return path end
+	end
+end
+
 -- { files, dependencies, allowed } of an addon's TOC; files are full paths.
 function Blizzard.Toc(name)
 	local dir = Blizzard.dir .. "/" .. name
 	local toc = { files = {}, dependencies = {}, allowed = true }
-	for line in io.lines(dir .. "/" .. name .. ".toc") do
+	local path = assert(TocPath(name), "no TOC for " .. name)
+	for line in io.lines(path) do
 		line = line:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
 		local key, value = line:match("^##%s*([%w_]+)%s*:%s*(.*)$")
 		if key == "Dependencies" or key == "RequiredDep" then
@@ -121,7 +131,7 @@ local foldersByDir = {}
 -- The addon folder in Blizzard.dir for `name`, or nil: TOCs name their
 -- dependencies in any case.
 function Blizzard.Folder(name)
-	if Exists(Blizzard.dir .. "/" .. name .. "/" .. name .. ".toc") then return name end
+	if TocPath(name) then return name end
 	local folders = foldersByDir[Blizzard.dir]
 	if not folders then
 		folders = {}
@@ -301,14 +311,26 @@ GameTooltip.lua after TooltipDataHandler.lua), item buttons, money frames and
 ShowUIPanel (Blizzard_UIParentPanelManager and its "## Dep:" addons). Loads
 once per Mock.Install and returns TradeFrame.
 ]]
+-- GameTooltip_Hide and the other GameTooltip.lua functions, after the
+-- TooltipDataHandler they use.
+local function LoadGameTooltipLua()
+	Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
+	Blizzard.Load("Blizzard_GameTooltip", { files = { "Mainline/GameTooltip.lua" } })
+end
+
+-- Blizzard_Settings_Shared whole (Settings.RegisterAddOnCategory and the
+-- settings panel's controls) and the addons it needs first, in load order.
+Blizzard.SETTINGS_ADDONS = { "Blizzard_ItemButton", "Blizzard_MoneyFrame", "Blizzard_GameMenuEsc",
+	"Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager", "Blizzard_GamepadSharedUtility",
+	"Blizzard_Settings_Shared" }
+
 Blizzard.TRADE_ADDONS = { "Blizzard_ItemButton", "Blizzard_MoneyFrame", "Blizzard_GameMenuEsc",
-	"Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager" }
+	"Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager", "Blizzard_GamepadSoftCursor" }
 
 function Blizzard.LoadTradeFrame()
 	if rawget(_G, "TradeFrame") then return TradeFrame end
 	LoadPinned(function()
-		Blizzard.Load("Blizzard_SharedXMLGame", { files = { "Tooltip/TooltipDataHandler.lua" } })
-		Blizzard.Load("Blizzard_GameTooltip", { files = { "Mainline/GameTooltip.lua" } })
+		LoadGameTooltipLua()
 		Blizzard.Load("Blizzard_FrameXMLUtil", { files = { "Camelot/NameUtil.lua" } })
 		Blizzard.Load("Blizzard_UnitFrame", { files = { "Mainline/UnitFrame.lua" } })
 		for _, name in ipairs(Blizzard.TRADE_ADDONS) do Blizzard.Load(name) end
@@ -317,12 +339,51 @@ function Blizzard.LoadTradeFrame()
 	return TradeFrame
 end
 
+--[[
+Blizzard's world map (Blizzard_WorldMap and its map canvas and data
+providers) and what it needs first: GameTooltip.lua, the panel manager for ShowUIPanel,
+the gamepad SoftCursor the canvas asks,
+Blizzard_FrameXMLUtil (MapUtil, QuestUtils, QuestSuperTracking),
+PlayerMovementFrameFader (Blizzard_FrameXMLBase), Blizzard_ObjectAPI (QuestCache), the quest pins' WorldMapPOIQuantizer and BountyFrameType, and the
+QuestMapFrame the map attaches (Blizzard_UIPanels_Game), the zone navigation bar (Blizzard_FrameXML's
+NavigationBar), SlashCommandUtil (Blizzard_ChatFrameBase's
+slash commands, for the map pin command) and Blizzard_POIButton's files
+(its POIButtonMixin; the map data providers use it without naming it in
+their TOCs). Loads once per Mock.Install and returns WorldMapFrame.
+]]
+Blizzard.WORLD_MAP_ADDONS = { "Blizzard_ItemButton", "Blizzard_MoneyFrame", "Blizzard_GameMenuEsc",
+	"Blizzard_ManagedFrameSystem", "Blizzard_UIParentPanelManager", "Blizzard_GamepadSoftCursor" }
+
+function Blizzard.LoadWorldMap()
+	if rawget(_G, "WorldMapFrame") then return WorldMapFrame end
+	LoadPinned(function()
+		LoadGameTooltipLua()
+		for _, name in ipairs(Blizzard.WORLD_MAP_ADDONS) do Blizzard.Load(name) end
+		Blizzard.Load("Blizzard_ObjectAPI")
+		Blizzard.Load("Blizzard_FrameXMLUtil")
+		Blizzard.Load("Blizzard_FrameXMLBase", { files = { "PlayerMovementFrameFader.lua" } })
+		Blizzard.Load("Blizzard_UIPanels_Game", { files = { "Shared/WorldMapPOIQuantizer.lua", "Mainline/WorldMapBountyBoard.lua",
+			"Camelot/QuestMapFrameOverrides.lua", "Mainline/QuestMapFrame.lua", "Mainline/QuestMapFrame.xml" } })
+		Blizzard.Load("Blizzard_FrameXML", { files = { "Mainline/NavigationBar.lua", "Mainline/NavigationBar.xml" } })
+		Blizzard.Load("Blizzard_ChatFrameBase", { files = { "Shared/SlashCommandsRegistry.lua", "Shared/SlashCommands.lua" } })
+		-- Its own files only: its TOC's Blizzard_FrameXMLBase is not needed for the mixins.
+		Blizzard.Load("Blizzard_POIButton", { files = { "POIButtonHighlightManager.lua", "POIButtonUtil.lua", "POIButton.lua",
+			"POIButton.xml", "POIButtonOwner.lua", "POIButtonOwner.xml" } })
+		Blizzard.Load("Blizzard_WorldMap")
+	end)
+	-- The micro menu (Blizzard_MicroMenu) is not loaded: the map's calls to
+	-- update its buttons do nothing.
+	if not rawget(_G, "UpdateMicroButtons") then _G.UpdateMicroButtons = function() end end
+	return WorldMapFrame
+end
+
 function Blizzard.LoadDefault()
 	if not Blizzard.loadDefault then return end
 	LoadPinned(function()
 		for _, name in ipairs(Blizzard.DEFAULT) do Blizzard.Load(name) end
-		-- UiMapPoint, which C_Map's waypoint functions take and return.
-		Blizzard.Load("Blizzard_ObjectAPI", { files = { "Mainline/UiMapPoint.lua" } })
+		-- UiMapPoint, which C_Map's waypoint functions take and return, and the
+		-- CovenantCalling_* functions Blizzard_Minimap calls at login.
+		Blizzard.Load("Blizzard_ObjectAPI", { files = { "Mainline/UiMapPoint.lua", "Mainline/CovenantCalling.lua" } })
 	end)
 	local show, loaded = StaticPopup_Show, false
 	_G.StaticPopup_Show = function(...)

@@ -658,6 +658,43 @@ State.OpenTrade("Alt")      -- TRADE_SHOW: TradeFrame_OnEvent shows it with Show
   `luajit wowproof/cli.lua --config spec/fixtures/blizzard/wut.config.lua trade-frame`.
   The money frames, stack counts and item icons do not draw yet.
 
+### Blizzard's world map
+
+Blizzard's own world map (Blizzard_WorldMap, its map canvas and its data
+providers) is not loaded by default. One call loads it, and the Blizzard
+files it needs first, from the pinned source:
+
+```lua
+local Blizzard = require("wowmock.blizzard")
+
+Blizzard.LoadWorldMap()   -- returns WorldMapFrame; once per Mock.Install
+ToggleWorldMap()          -- shows it on the player's best map
+Mock.Press("M")           -- TOGGLEWORLDMAP hides it again
+```
+
+- Blizzard_WorldMap ships only `Blizzard_WorldMap_Mainline.toc`.
+  `Blizzard.Toc` and `Blizzard.Folder` read an addon's family TOC
+  (`<Name>_Mainline.toc`) when it has no plain one.
+- Besides its TOC dependencies it loads `GameTooltip.lua`, the panel
+  manager addons, Blizzard_GamepadSoftCursor, Blizzard_ObjectAPI,
+  Blizzard_FrameXMLUtil (MapUtil, QuestUtils), the PlayerMovementFrameFader,
+  the slash command registry (the map pin command), Blizzard_POIButton's own
+  files, and from Blizzard_UIPanels_Game the QuestMapFrame the map attaches,
+  `WorldMapPOIQuantizer` and `BountyFrameType`. The micro menu does not load:
+  `UpdateMicroButtons` does nothing.
+- `ToggleWorldMap` shows and hides it through `ShowUIPanel` and
+  `HideUIPanel`, and `hooksecurefunc("ToggleWorldMap", ...)` hooks run. M is
+  bound to `TOGGLEWORLDMAP`, which does nothing before the map is loaded.
+- The canvas shows the player's best map (`C_Map` state) and the data
+  providers read the mock's state: the quest log's quests on that map get
+  quest pins. Map art has one layer without textures. Content the mock has
+  no data for (world quests, delves, invasions, pet tamers, dig sites, ...)
+  answers empty lists and false.
+- Stand-ins: `LE_FRAME_TUTORIAL_WORLD_MAP_FRAME` (the tutorial's bit in
+  `closedInfoFrames`) is 1, `SetUIVisibility` only sets `Mock.uiVisible`,
+  `C_ChatInfo.PerformEmote` records the map's READ emote in `Mock.emotes`, and
+  `SetCursor` the cursor's name in `Mock.cursorShape`.
+
 ### Minimap
 
 `wowmock/minimap.lua` gives the Minimap its engine. It works on the mock's
@@ -694,6 +731,16 @@ Blizzard's Settings table first:
 Blizzard.Load("Blizzard_Settings_Shared", { files = { "Blizzard_Settings.lua" } })
 Blizzard.Load("Blizzard_Minimap")
 ```
+
+An addon that registers a settings category (`Settings.RegisterAddOnCategory`)
+needs the whole Blizzard_Settings_Shared and the addons it needs first:
+
+```lua
+for _, name in ipairs(Blizzard.SETTINGS_ADDONS) do Blizzard.Load(name) end
+Blizzard.Load("Blizzard_Minimap")
+```
+
+Both log in (`PLAYER_ENTERING_WORLD`) without errors.
 
 The mock's own Minimap hides, and the global `Minimap` is Blizzard's. The
 TOC's other dependencies (Blizzard_ActionBar, Blizzard_EditMode) do not load,

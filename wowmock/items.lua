@@ -30,6 +30,8 @@ local Items = {}
 local TRADE_SLOTS = 7
 -- INV_Misc_QuestionMark: the icon of an item the client has no data for.
 local UNKNOWN_ICON = 134400
+-- Enum.Profession -> the SkillLine ID of that profession.
+local PROFESSION_SKILL_LINES = { [0] = 129, 164, 165, 171, 182, 185, 186, 197, 202, 333, 356, 393, 755, 773, 794 }
 local QUALITY_COLORS = { [0] = "ff9d9d9d", "ffffffff", "ff1eff00", "ff0070dd", "ffa335ee", "ffff8000",
 	"ffe6cc80", "ff00ccff", "ff00ccff" }
 
@@ -420,10 +422,12 @@ local function InstallReaders()
 	_G.C_AzeriteEmpoweredItem = { IsAzeriteEmpoweredItemByID = function() return false end }
 	_G.C_Soulbinds = { IsItemConduitByItemInfo = function() return false end }
 	_G.C_ItemSocketInfo = { IsArtifactRelicItem = function() return false end }
-	-- No item has a crafting quality.
+	-- No item has a crafting quality. A profession's skill line is the
+	-- client's SkillLine ID (Blizzard_FrameXMLBase's Constants.lua asks).
 	_G.C_TradeSkillUI = {
 		GetItemCraftedQualityInfo = function() return nil end,
 		GetItemReagentQualityInfo = function() return nil end,
+		GetProfessionSkillLineID = function(profession) return PROFESSION_SKILL_LINES[profession] or 0 end,
 	}
 	_G.C_Container = {
 		GetContainerNumSlots = function(bagID) return Bag(bagID).size end,

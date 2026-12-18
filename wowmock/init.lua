@@ -2209,8 +2209,18 @@ Mock.intrinsics = {}
 -- CreateFrame without running OnLoad: also returns whether an intrinsic or a
 -- template from Mock.templates was built in (CreateFrame then runs OnLoad,
 -- like the client). An intrinsic's content comes before the templates'.
+-- The intrinsic `frameType` names, in any case, as the client takes it
+-- (Blizzard_WorldMap creates a "DROPDOWNBUTTON").
+local function Intrinsic(frameType)
+	if type(frameType) ~= "string" then return nil end
+	if Mock.intrinsics[frameType] then return Mock.intrinsics[frameType] end
+	for intrinsicName, intrinsic in pairs(Mock.intrinsics) do
+		if intrinsicName:lower() == frameType:lower() then return intrinsic end
+	end
+end
+
 function Mock.NewFrame(frameType, name, parent, template)
-	local intrinsic = Mock.intrinsics[frameType]
+	local intrinsic = Intrinsic(frameType)
 	-- Blizzard_Minimap's Minimap takes over from the one Mock.Install made.
 	local standIn = name == "Minimap" and rawget(_G, "Minimap")
 	if standIn then Methods.Hide(standIn) end
@@ -3034,12 +3044,21 @@ function Mock.Install()
 			return name, name, "", true, "", "INSECURE"
 		end,
 		GetAddOnMetadata = function() return "test" end,
+		-- Every loaded addon is enabled for every character.
+		GetAddOnEnableState = function(name)
+			local names = {}
+			for loaded in pairs(Mock.loadedAddons) do names[#names + 1] = loaded end
+			table.sort(names)
+			if type(name) == "number" then name = names[name] end
+			return Mock.loadedAddons[name] ~= nil and Enum.AddOnEnableState.All or Enum.AddOnEnableState.None
+		end,
 		LoadAddOn = function() return true end,
 		IsAddOnLoaded = function(name)
 			local loaded = Mock.loadedAddons[name] == true
 			return loaded, loaded
 		end,
 	}
+	_G.IsTestBuild = function() return false end
 	_G.GetBuildInfo = function()
 		local version, build = API.Snapshot().version:match("^(.+)%.(%d+)$")
 		local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)$")
@@ -3146,8 +3165,9 @@ function Mock.Install()
 	end
 	-- CVars as strings, like the client. Mock.cvars[name] sets one; a CVar
 	-- nobody set reads nil, its default "".
-	-- The client's text size setting (Blizzard_AccessibilityTemplates) is at 100%.
-	Mock.cvars = { userFontScale = "1" }
+	-- The client's text size setting (Blizzard_AccessibilityTemplates) is at 100%,
+	-- and maps show quest POIs (questPOI, on by default).
+	Mock.cvars = { userFontScale = "1", questPOI = "1" }
 	local function CVarText(value)
 		if type(value) == "boolean" then return value and "1" or "0" end
 		return value ~= nil and tostring(value) or nil
@@ -3167,11 +3187,23 @@ function Mock.Install()
 			if Mock.cvars[name] == nil then Mock.cvars[name] = CVarText(value) or "" end
 		end,
 		AreCVarsLoaded = function() return true end,
+		-- A bitfield CVar is a number; bit `index` counts from 1.
+		GetCVarBitfield = function(name, index)
+			return math.floor((tonumber(Mock.cvars[name]) or 0) / 2 ^ (index - 1)) % 2 == 1
+		end,
+		SetCVarBitfield = function(name, index, value)
+			local number = tonumber(Mock.cvars[name]) or 0
+			local isSet = math.floor(number / 2 ^ (index - 1)) % 2 == 1
+			if isSet ~= (value == true) then number = number + (value and 1 or -1) * 2 ^ (index - 1) end
+			Mock.cvars[name] = tostring(number)
+			return true
+		end,
 	}
 	-- Forever's standard game mode: no game rule is active.
 	_G.C_GameRules = {
 		IsGameRuleActive = function() return false end,
 		GetGameRuleAsFloat = function() return 0 end,
+		GetGameRuleAsFrameStrata = function() return "UNKNOWN" end,
 		GetActiveGameMode = function() return Enum.GameMode.Standard end,
 		IsStandard = function() return true end,
 		IsPlunderstorm = function() return false end,
@@ -3203,6 +3235,28 @@ function Mock.Install()
 		SetAllowHoverEventsWithFreeLook = function() end,
 	}
 	_G.InCinematic = function() return false end
+	-- A player's client, not a GM's (Blizzard_WorldMap's debug pins ask).
+	_G.IsGMClient = function() return false end
+	-- The cursor's shape (Mock.cursorShape: the name SetCursor set, nil for the default).
+	-- The world map tutorial's bit in the closedInfoFrames CVar. Stand-in: no
+	-- client data gives the engine's LE_FRAME_TUTORIAL_* values.
+	_G.LE_FRAME_TUTORIAL_WORLD_MAP_FRAME = 1
+	-- Emotes the player performs (the world map's READ), in order: Mock.emotes.
+	Mock.emotes = {}
+	_G.C_ChatInfo = _G.C_ChatInfo or {}
+	C_ChatInfo.PerformEmote = function(emote)
+		Mock.emotes[#Mock.emotes + 1] = emote
+		return true
+	end
+	C_ChatInfo.CancelEmote = function() Mock.emotes[#Mock.emotes + 1] = false end
+	_G.SetCursor = function(name) Mock.cursorShape = name; return true end
+	_G.ResetCursor = function() Mock.cursorShape = nil end
+	-- No kiosk (demo station) session runs (Blizzard_FrameXML's NavigationBar asks).
+	_G.Kiosk = { IsEnabled = function() return false end }
+	-- Fullscreen panels (the maximized world map) hide the UI and ask for it back:
+	-- recorded in Mock.uiVisible, as UIParent's Hide and Show already do the rest.
+	Mock.uiVisible = true
+	_G.SetUIVisibility = function(visible) Mock.uiVisible = visible == true end
 	_G.GetFonts = function() return {} end
 	InstallClientGlobals()
 	-- Units, auras, casts and the group (wowmock/state.lua), plain.
@@ -3277,11 +3331,10 @@ function Mock.InstallUI()
 	-- Not on any threat list unless a spec says otherwise.
 	_G.UnitThreatSituation = function() return nil end
 	_G.UnitDetailedThreatSituation = function() end
-	_G.C_PlayerInfo = {
-		GetContentDifficultyCreatureForPlayer = function(unit)
-			return Mock.difficulties[unit] or Enum.RelativeContentDifficulty.Fair
-		end,
-	}
+	_G.C_PlayerInfo = _G.C_PlayerInfo or {}
+	C_PlayerInfo.GetContentDifficultyCreatureForPlayer = function(unit)
+		return Mock.difficulties[unit] or Enum.RelativeContentDifficulty.Fair
+	end
 	-- Minimal engine-side calculation for live previews: secret, non-nil
 	-- results filled by UnitGetDetailedHealPrediction.
 	_G.CreateUnitHealPredictionCalculator = function()

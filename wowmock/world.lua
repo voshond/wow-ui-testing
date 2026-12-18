@@ -478,8 +478,15 @@ local function InstallReaders()
 	_G.GetRealZoneText = function() return Mock.zone end
 	_G.GetSubZoneText = function() return Mock.subZone end
 	_G.GetMinimapZoneText = function() return Mock.subZone ~= "" and Mock.subZone or Mock.zone end
-	-- No zone has a PvP type: the mock has no zone PvP data.
-	_G.C_PvP = { GetZonePVPInfo = function() return nil, false, nil end }
+	-- No zone has a PvP type and no battleground runs: the mock has no PvP data.
+	_G.C_PvP = {
+		GetZonePVPInfo = function() return nil, false, nil end,
+		GetOutdoorPvPWaitTime = function() return nil end,
+		GetBattlefieldFlagPosition = function() return nil end,
+		GetBattlefieldVehicles = function() return {} end,
+		IsWarModeDesired = function() return false end,
+		GetWarModeRewardBonus = function() return 0 end,
+	}
 
 	_G.C_Map = {
 		GetMapInfo = MapInfo,
@@ -530,6 +537,31 @@ local function InstallReaders()
 			if not rect then return nil end
 			return rect.uiMapID, CreateVector2D(ToMap(rect, y, x))
 		end,
+		-- Map art (Blizzard's map canvas): one layer of the client's 1002 by 668 map size, its
+		-- tiles without textures, as the mock has no map art files.
+		MapHasArt = function(uiMapID) return MapRow(uiMapID) ~= nil end,
+		GetMapArtID = function(uiMapID) return MapRow(uiMapID) and uiMapID or 0 end,
+		GetMapArtLayers = function(uiMapID)
+			if not MapRow(uiMapID) then return {} end
+			return { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1,
+				maxScale = 1, additionalZoomSteps = 0 } }
+		end,
+		GetMapArtLayerTextures = function() return {} end,
+		GetMapArtBackgroundAtlas = function() return nil end,
+		GetMapArtHelpTextPosition = function() return nil end,
+		GetMapGroupID = function() return nil end,
+		GetMapBannersForMap = function() return {} end,
+		GetMapLinksForMap = function() return {} end,
+		GetMapHighlightInfoAtPosition = function() return nil end,
+		GetMapHighlightPulseInfo = function() return nil end,
+		GetMapArtZoneTextPosition = function() return nil end,
+		GetMapDisplayInfo = function() return false end,
+		GetMapGroupMembersInfo = function() return nil end,
+		GetBountySetMaps = function() return {} end,
+		IsCityMap = function() return false end,
+		IsMapValidForNavBarDropdown = function(uiMapID) return MapRow(uiMapID) ~= nil end,
+		RequestPreloadMap = function() end,
+		CloseWorldMapInteraction = function() end,
 		GetMapLevels = function(uiMapID)
 			local levels = mapLevels[uiMapID]
 			if not levels then return 0, 0, 0, 0 end
@@ -584,7 +616,40 @@ local function InstallReaders()
 		GetDeathReleasePosition = function() return nil end,
 		GetSelfResurrectOptions = function() return {} end,
 	}
+	-- Map content the mock has no data for: Blizzard's world map asks for it on each map.
+	_G.C_TaskQuest = {
+		GetQuestsOnMap = function() return {} end,
+		GetThreatQuests = function() return {} end,
+		IsActive = function() return false end,
+		DoesMapShowTaskQuestObjectives = function() return false end,
+		RequestPreloadRewardData = function() end,
+		GetQuestLocation = function() return nil end,
+		GetQuestTimeLeftSeconds = function() return nil end,
+		GetQuestInfoByQuestID = function() return nil end,
+	}
+	_G.C_ContentTracking = {
+		GetTrackablesOnMap = function() return {} end,
+		GetCollectableSourceTypes = function() return {} end,
+		IsTracking = function() return false end,
+	}
+	_G.C_ContributionCollector = { GetContributionCollectorsForMap = function() return {} end }
+	_G.C_EventScheduler = { CanShowEvents = function() return false end }
+	_G.C_Garrison = { GetGarrisonPlotsInstancesForMap = function() return {} end }
+	_G.C_GossipInfo = { GetPoiForUiMapID = function() return nil end }
+	_G.C_Housing = { IsOnNeighborhoodMap = function() return false end, IsInsideHouse = function() return false end }
+	_G.C_InvasionInfo = { GetInvasionForUiMapID = function() return nil end }
+	_G.C_Navigation = { GetNextWaypointForMap = function() return nil end }
+	_G.C_PetInfo = { GetPetTamersForMap = function() return {} end }
+	_G.C_ResearchInfo = { GetDigSitesForMap = function() return {} end }
+	_G.C_QuestHub = {
+		IsAreaPOICurrentlyRelatedToHub = function() return false end,
+		IsQuestCurrentlyRelatedToHub = function() return false end,
+	}
 	_G.C_AreaPoiInfo = {
+		GetDelvesForMap = function() return {} end,
+		GetDragonridingRacesForMap = function() return {} end,
+		GetEventsForMap = function() return {} end,
+		GetQuestHubsForMap = function() return {} end,
 		GetAreaPOIForMap = function(uiMapID)
 			local ids = {}
 			for i, poi in ipairs(mapData.AreaPOIs[uiMapID] or {}) do ids[i] = poi.areaPoiID end
@@ -622,6 +687,7 @@ local function InstallReaders()
 				end
 			end
 		end,
+		FindBestUniqueVignette = function() return nil end,
 		GetVignettePosition = function(guid, uiMapID)
 			for _, vignette in ipairs(vignettes) do
 				local position = vignette.vignetteGUID == guid and vignette.position
@@ -630,8 +696,16 @@ local function InstallReaders()
 			end
 		end,
 	}
+	-- The open world: no scenario, instance, world PvP zone or battleground flag.
+	_G.C_Scenario = { IsInScenario = function() return false end }
+	_G.IsInInstance = function() return false, "none" end
+	_G.IsInActiveWorldPVP = function() return false end
+	_G.GetNumBattlefieldFlagPositions = function() return 0 end
+	_G.GetWorldMapActionButtonSpellInfo = function() return nil end
+	_G.ShouldShowIslandsWeeklyPOI = function() return false end
 	_G.C_EncounterJournal = {
 		GetDungeonEntrancesForMap = function(uiMapID) return MapList("DungeonEntrances", uiMapID) end,
+		GetEncountersOnMap = function() return {} end,
 	}
 	_G.C_QuestLine = {
 		GetAvailableQuestLines = function(uiMapID) return MapList("QuestLines", uiMapID) end,
