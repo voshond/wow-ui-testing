@@ -108,6 +108,16 @@ describe("wowtest cli", function()
 			handle:close()
 		end)
 
+		it("opens one login per 8 worker slots", function()
+			local output = RunRemote("-j 1 --remote fake:20 --tag fast")
+			assert.is_true(Has(output, "in 1 processes + 20 on fake"), output)
+			assert.is_true(Has(output, "2 passed, 0 failed"), output)
+			local handle = io.open(home .. "/logins")
+			local logins = select(2, handle:read("*a"):gsub("\n", ""))
+			handle:close()
+			assert.equals(3, logins, output)
+		end)
+
 		it("prunes old and surplus copies on the host before it copies", function()
 			local base = Config.Quote(home) .. "/.cache/wowtest-remote/"
 			os.execute("mkdir -p " .. base .. "stale && touch -d '2 days ago' " .. base .. "stale")

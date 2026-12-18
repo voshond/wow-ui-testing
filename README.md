@@ -87,6 +87,12 @@ for a day. It keeps the 6 newest copies and deletes older ones that no run
 used for an hour. One copy of an addon is about 250 MB, so the host keeps
 about 1.5 GB at most.
 
+A run logs in to the host once for each 8 worker slots, so 20 slots open 3
+logins. It opens them one after the other, and every worker and rsync runs
+over them as an ssh session (ControlMaster). sshd's defaults allow this:
+`MaxStartups` (10) limits logins in progress at the same time, and
+`MaxSessions` (10) limits sessions on one login.
+
 The host needs ssh key login without a prompt, rsync and luajit. Remote
 workers run under `nice`. When the host has `systemd-run`, the workers of all
 runs share `wowtest.slice`, capped at `WOWTEST_REMOTE_MEMORY` (default `12G`).
