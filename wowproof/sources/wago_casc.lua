@@ -15,9 +15,12 @@ return function(options)
 	local dir = (options.dir or ".proof-art") .. "/casc-" .. build
 	local fetch = options.fetch ~= false
 	local url = options.url or DEFAULT_URL
+	-- Optional: an Interface path's file ID (wowmock.clientdata's FileID), for
+	-- files the wow-ui-textures mirror lacks (Forever's own art).
+	local fileID = options.fileID
 
 	return function(file)
-		local id = FileId(file)
+		local id = FileId(file) or (fileID and type(file) == "string" and FileId(fileID(file)))
 		if not id then return nil end
 		local cached = string.format("%s/%d.png", dir, id)
 		if Raster.Exists(cached) then return cached end

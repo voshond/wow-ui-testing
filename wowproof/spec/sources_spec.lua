@@ -57,6 +57,14 @@ describe("wowproof wow-ui-textures source", function()
 		assert.is_nil(resolve("Interface\\Icons\\Spell_Holy_Renew"))
 	end)
 
+	it("resolves Interface paths through a file ID lookup when given one", function()
+		Write(dir .. "/casc-1.2.3.4/311225.png", "png")
+		local ids = { ["Interface\\WorldMap\\Gear_64"] = 311225 }
+		local resolve = WagoCasc({ build = "1.2.3.4", dir = dir, fetch = false, fileID = function(path) return ids[path] end })
+		assert.equals(dir .. "/casc-1.2.3.4/311225.png", resolve("Interface\\WorldMap\\Gear_64"))
+		assert.is_nil(resolve("Interface\\WorldMap\\Missing"))
+	end)
+
 	it("copies files from a remote folder into its cache once, and stays inside it", function()
 		Write(dir .. "/remote/classic/Male-Human.png", "png")
 		local cache = dir .. "/cache"
