@@ -3391,7 +3391,7 @@ function Mock.Install()
 		IsHardcoreActive = function() return false end,
 	}
 	_G.C_Glue = { IsOnGlueScreen = function() return false end }
-	_G.C_EventUtils = { IsEventValid = function(event) return API.Snapshot().events[event] == true end }
+	_G.C_EventUtils = { IsEventValid = function(event) return API.Snapshot().events[event] ~= nil end }
 	-- Item quality colours without overrides (the client's defaults).
 	local QUALITY_COLORS = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }
 	local function QualityColor(quality) return HexColor(QUALITY_COLORS[quality] or "ffffff") end

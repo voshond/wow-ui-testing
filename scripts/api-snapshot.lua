@@ -216,6 +216,17 @@ end
 
 local calls = {}
 
+-- Events Blizzard's code registers by name (self:RegisterEvent("KIOSK_SESSION_EXPIRED")):
+-- client events, even when the docs leave them out. Kept with the first file.
+local function LineEvents(line, relative)
+	local code = line:gsub("%-%-.*$", "")
+	for _, method in ipairs({ "RegisterEvent", "RegisterUnitEvent" }) do
+		for event in code:gmatch(":" .. method .. "%s*%(%s*[\"']([%w_]+)[\"']") do
+			snapshot.events[event] = snapshot.events[event] or relative
+		end
+	end
+end
+
 -- Calls in a line of code: strings and comments mention words followed by "(".
 local function LineCalls(line, locals, relative)
 	local code = line:gsub('"[^"]*"', '""'):gsub("'[^']*'", "''"):gsub("%-%-.*$", "")
@@ -266,6 +277,7 @@ for _, path in ipairs(Lines("find '" .. sourceDir .. "/Interface' -name '*.lua' 
 				end
 			end
 			LineCalls(line, locals, relative)
+			LineEvents(line, relative)
 		end
 	end
 end
@@ -281,7 +293,10 @@ for _, path in ipairs(Lines("find '" .. sourceDir .. "/Interface' -name '*.xml' 
 	for body in text:gmatch("<On%a+[^>/]*>(.-)</On%a+>") do
 		local code = body:gsub("<!%[CDATA%[", ""):gsub("%]%]>", "")
 		local locals = FileLocals(code)
-		for line in code:gmatch("[^\n]+") do LineCalls(line, locals, relative) end
+		for line in code:gmatch("[^\n]+") do
+			LineCalls(line, locals, relative)
+			LineEvents(line, relative)
+		end
 	end
 end
 
