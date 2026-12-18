@@ -27,7 +27,8 @@ The group setters also keep its leader and the invites (SetGroupLeader,
 RequestInvite, C_PartyInfo.InviteUnit).
 
 wowmock/world.lua adds the world and map setters (SetPosition, SetZone, ...),
-wowmock/items.lua bags, items, the trade window and friends (SetBags, OpenTrade, ...).
+wowmock/items.lua bags, items, the trade window and friends (SetBags, OpenTrade, ...),
+wowmock/quests.lua the quest log (SetQuests, UpdateQuest, ...).
 ]]
 local State = {}
 

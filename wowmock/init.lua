@@ -23,6 +23,7 @@ local API = require("wowmock.api")
 local State = require("wowmock.state")
 local World = require("wowmock.world")
 local Items = require("wowmock.items")
+local Quests = require("wowmock.quests")
 local MinimapEngine = require("wowmock.minimap")
 local ClientData = require("wowmock.clientdata")
 Mock.API = API
@@ -3194,6 +3195,8 @@ function Mock.Install()
 	World.Install(Mock)
 	-- Bags, items, the cursor, trade and friends (wowmock/items.lua).
 	Items.Install(Mock)
+	-- The quest log, watches and super-tracking (wowmock/quests.lua).
+	Quests.Install(Mock)
 	-- Zoom, view radius, pings and tracking (wowmock/minimap.lua).
 	MinimapEngine.Install(Mock)
 	require("wowmock.templates")()
