@@ -126,6 +126,7 @@ local function NewObject(objectType, parent, name)
 		},
 	}, ObjectMT)
 	registry[#registry + 1] = obj
+	obj.__state.index = #registry
 	if parent and parent.__state then
 		parent.__state.kids = parent.__state.kids or {}
 		parent.__state.kids[obj] = true
@@ -489,6 +490,26 @@ function Methods:IsObjectType(t)
 	return false
 end
 function Methods:GetName() return self.__state.name end
+-- The client's name for a region in errors and tools, never nil: its global
+-- name, else its parent's debug name and the key that holds it
+-- ("Minimap.ZoomIn"), else its parent's and a hex number. Stand-in: the client
+-- puts the object's address there, the mock its creation index (stable across runs).
+function Methods:GetDebugName()
+	local state = self.__state
+	if state.name then return state.name end
+	local parent = state.parent
+	local parentName = type(parent) == "table" and parent.__state and Methods.GetDebugName(parent) or ""
+	if parentName ~= "" then
+		local keys = {}
+		for key, value in pairs(parent) do
+			if value == self and type(key) == "string" and key:sub(1, 2) ~= "__" then keys[#keys + 1] = key end
+		end
+		table.sort(keys)
+		if keys[1] then return parentName .. "." .. keys[1] end
+		return string.format("%s.%x", parentName, state.index or 0)
+	end
+	return string.format("%x", state.index or 0)
+end
 -- Textures snap their edges to device pixels unless SetSnapToPixelGrid(false).
 function Methods:SetSnapToPixelGrid(snap) self.__state.snapToPixelGrid = snap == true end
 function Methods:IsSnappingToPixelGrid() return self.__state.snapToPixelGrid ~= false end
