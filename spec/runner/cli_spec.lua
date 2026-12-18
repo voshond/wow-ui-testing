@@ -80,6 +80,60 @@ describe("wowtest cli", function()
 		assert.is_true(output:match("%d passed, [23] failed, 0 syntax errors") ~= nil, output)
 	end)
 
+	describe("--remote", function()
+		local home
+
+		before_each(function()
+			local handle = io.popen("mktemp -d")
+			home = handle:read("*l")
+			handle:close()
+		end)
+
+		after_each(function()
+			os.execute("rm -rf " .. Config.Quote(home))
+		end)
+
+		local function RunRemote(args, env)
+			return Run(args, nil, (env or "") .. "WOWTEST_SSH=$PWD/spec/fixtures/runner/fake-ssh.sh WUT_FAKE_HOME="
+				.. Config.Quote(home) .. " ")
+		end
+
+		it("runs spec files on the host next to the local workers", function()
+			local output, code = RunRemote("-j 1 --remote fake:2")
+			assert.equals(1, code, output)
+			assert.is_true(Has(output, "Running 3 spec files in 1 processes + 2 on fake"), output)
+			assert.is_true(Has(output, "4 passed, 1 failed, 0 syntax errors"), output)
+			local handle = io.popen("ls -d " .. Config.Quote(home) .. "/.cache/wowtest-remote/*/project/wowtest")
+			assert.is_not_nil(handle:read("*l"), output)
+			handle:close()
+		end)
+
+		it("takes the host from WOWTEST_REMOTE", function()
+			local output = RunRemote("--tag fast", "WOWTEST_REMOTE=fake:1 ")
+			assert.is_true(Has(output, "in 1 processes + 1 on fake"), output)
+			assert.is_true(Has(output, "2 passed, 0 failed"), output)
+		end)
+
+		it("warns and runs everything here when the host is down", function()
+			local output, code = RunRemote("-j 2 --remote down:4 --tag fast --tag slow")
+			assert.equals(0, code, output)
+			assert.is_true(Has(output, "WARNING: remote down takes no workers (ssh failed: ssh: connect"), output)
+			assert.is_true(Has(output, "in 2 processes\n"), output)
+			assert.is_true(Has(output, "3 passed, 0 failed"), output)
+		end)
+
+		it("runs a file here again when its remote worker fails", function()
+			local output, code = RunRemote("-j 1 --remote fake:1 --tag fast --tag slow", "WUT_FAKE_FAIL=1 ")
+			assert.equals(0, code, output)
+			assert.is_true(Has(output, "failed on fake (status 255); another worker runs it again"), output)
+			assert.is_true(Has(output, "3 passed, 0 failed"), output)
+		end)
+
+		it("rejects a malformed host", function()
+			assert.equals(2, select(2, RunRemote("--remote a:b:c")))
+		end)
+	end)
+
 	it("isolates globals between spec files in a serial run", function()
 		local output = Run("gamma alpha")
 		assert.is_true(Has(output, "3 passed, 0 failed"), output)

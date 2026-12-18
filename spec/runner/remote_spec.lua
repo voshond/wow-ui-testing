@@ -1,0 +1,33 @@
+local Remote = require("wowtest.remote")
+
+describe("wowtest remote", function()
+	it("parses HOST and HOST:N", function()
+		assert.same({ host = "arch", jobs = 16 }, Remote.Parse("arch:16"))
+		assert.same({ host = "arch" }, Remote.Parse("arch"))
+		assert.has_error(function() Remote.Parse("arch:x") end)
+		assert.has_error(function() Remote.Parse("") end)
+	end)
+
+	it("prefers --remote options over WOWTEST_REMOTE", function()
+		assert.same({ { host = "a", jobs = 2 } }, Remote.List({ "a:2" }, "b:4"))
+		assert.same({ { host = "b", jobs = 4 }, { host = "c" } }, Remote.List({}, " b:4  c "))
+		assert.same({}, Remote.List({}, nil))
+	end)
+
+	it("keeps one folder per project path", function()
+		local one, other = Remote.Folder("/work/unit-frames"), Remote.Folder("/work/tree-2/unit-frames")
+		assert.is_not_nil(one:match("^%.cache/wowtest%-remote/unit%-frames%-%x+$"), one)
+		assert.is_true(one ~= other)
+		assert.equals(one, Remote.Folder("/work/unit-frames"))
+	end)
+
+	it("maps paths into the host's copies of the project and the library", function()
+		local cwd, lib = "/work/addon", "/work/wut"
+		assert.equals("tests/wut.config.lua", Remote.Map("tests/wut.config.lua", cwd, lib))
+		assert.equals(".wut/wowtest/cli.lua", Remote.Map("/work/addon/.wut/wowtest/cli.lua", cwd, "/work/addon/.wut"))
+		assert.equals("../library/wowtest/cli.lua", Remote.Map("/work/wut/wowtest/cli.lua", cwd, lib))
+		assert.is_true(Remote.CopiesLibrary(cwd, lib))
+		assert.is_false(Remote.CopiesLibrary(cwd, "/work/addon/.wut"))
+		assert.is_false(Remote.CopiesLibrary(cwd, "."))
+	end)
+end)

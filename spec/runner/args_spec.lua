@@ -23,6 +23,11 @@ describe("wowtest args", function()
 		assert.equals("out.lua", options.child)
 	end)
 
+	it("collects --remote hosts", function()
+		assert.same({ "arch:16", "nas" }, Args.Parse({ "--remote", "arch:16", "--remote", "nas" }).remotes)
+		assert.has_error(function() Args.Parse({ "--remote" }) end)
+	end)
+
 	it("rejects unknown options and missing values", function()
 		assert.has_error(function() Args.Parse({ "--nope" }) end)
 		assert.has_error(function() Args.Parse({ "-t" }) end)

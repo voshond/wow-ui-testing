@@ -1,7 +1,7 @@
 local Args = {}
 
 function Args.Parse(list)
-	local options = { paths = {}, names = {}, tags = {} }
+	local options = { paths = {}, names = {}, tags = {}, remotes = {} }
 	local i = 1
 	local function Value(option)
 		i = i + 1
@@ -25,6 +25,8 @@ function Args.Parse(list)
 			else
 				options.jobs = 0
 			end
+		elseif value == "--remote" then
+			options.remotes[#options.remotes + 1] = Value(value)
 		elseif value == "--config" then
 			options.config = Value(value)
 		elseif value == "--child" then
@@ -49,6 +51,9 @@ Usage: luajit wowtest/cli.lua [options] [path filters...]
   --tag NAME            only tests tagged #NAME (in a describe or it name)
   -j, --jobs [N]        spec files in parallel, one process per CPU (or N),
                         slowest first after a --times run
+  --remote HOST[:N]     also run N spec files at once on HOST over ssh (default
+                        N: its CPU count), next to the local -j workers;
+                        repeatable, or WOWTEST_REMOTE="HOST:N ..."
   --times               also report how long each spec file took (and, with -j,
                         each worker's peak memory)
   --lint                check the global reads and writes of the files in the
