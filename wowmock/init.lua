@@ -160,9 +160,16 @@ end
 -- With Mock.collectErrors, errors go where the client sends them: to the
 -- handler the addon set with seterrorhandler, and to Mock.errors. Without it
 -- (the default) geterrorhandler is error, so specs fail at the first one.
+-- A handler that chains to the one geterrorhandler gave it before
+-- (Mock.ReportError, or error) reports the same error: it is recorded and
+-- handled once, and an error inside the handler goes nowhere, as in the client.
+local reporting = false
 local function Report(err, entry)
+	if reporting then return end
+	reporting = true
 	Mock.errors[#Mock.errors + 1] = entry
-	if Mock.errorHandler then Mock.errorHandler(err) end
+	if Mock.errorHandler then pcall(Mock.errorHandler, err) end
+	reporting = false
 end
 function Mock.ReportError(err) Report(err, tostring(err)) end
 

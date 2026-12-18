@@ -81,7 +81,32 @@ describe("wowmock frame loop", function()
 			assert.equals("reported failed", Mock.errors[5])
 		end)
 
-		it("is off again after Mock.Install", function()
+		it("records and handles an error once when the addon's handler chains to the previous one", function()
+			local function Chain()
+				local previous, handled = geterrorhandler(), {}
+				seterrorhandler(function(err)
+					handled[#handled + 1] = err:match("(%a+ failed)")
+					return previous(err)
+				end)
+				return handled
+			end
+			-- Set before collecting: the previous handler is error.
+			local before = Chain()
+			Mock.collectErrors = true
+			C_Timer.After(0, function() error("first failed") end)
+			Mock.Advance(0.1)
+			assert.same({ "first failed" }, before)
+			-- Set while collecting: the previous handler is Mock.ReportError.
+			local after = Chain()
+			C_Timer.After(0, function() error("second failed") end)
+			Mock.Advance(0.1)
+			geterrorhandler()("reported failed")
+			assert.same({ "second failed", "reported failed" }, after)
+			assert.equals(3, #Mock.errors)
+			assert.equals("reported failed", Mock.errors[3])
+		end)
+
+				it("is off again after Mock.Install", function()
 			Mock.collectErrors = true
 			Mock.ReportError("left over")
 			Mock.Install()
