@@ -30,8 +30,11 @@ TABLES = {
 # A member's size is in units of its UiCanvas; the UI's own canvas is 1024 wide.
 UI_CANVAS_WIDTH = 1024
 TILES_VERTICALLY, TILES_HORIZONTALLY = 2, 4
-LITERAL = re.compile(r"""(["'])([^"'\s\\]*-[^"'\s\\]*)\1""")
-CONCATENATION = re.compile(r"""(["'])([^"'\s\\]+-)\1\s*\.\.\s*[\w.:\[\]()]+(?:\s*\.\.\s*(["'])([^"'\s\\]*)\3)?""")
+# Any quoted word may name an atlas: most names have a hyphen, some only
+# underscores (Ping_Wheel_Icon_Attack). compile_atlases keeps only the words
+# the client's tables know.
+LITERAL = re.compile(r"""(["'])([^"'\s\\]*[A-Za-z][^"'\s\\]*)\1""")
+CONCATENATION = re.compile(r"""(["'])([^"'\s\\]+[-_])\1\s*\.\.\s*[\w.:\[\]()]+(?:\s*\.\.\s*(["'])([^"'\s\\]*)\3)?""")
 
 
 def default_output(pin):
