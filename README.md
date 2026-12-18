@@ -80,11 +80,18 @@ library when it is outside the project (`WUT_DIR`). The copy leaves out
 `.git`, `.proof`, `.proof-art` and the Blizzard source, and the host keeps its
 own copy of that source. Workers on the host and on this machine claim spec
 files from one queue. The host takes the slowest files first and this machine
-takes the fastest first. A copy that no run used for 14 days is deleted.
+takes the fastest first.
 
-The host needs ssh key login without a prompt, rsync and luajit. Each remote
-worker runs under `nice`, in a systemd scope capped at `WOWTEST_REMOTE_MEMORY`
-(default `3G`) when the host has `systemd-run`. When the host does not answer,
+Each run cleans the host before it copies. It deletes copies that no run used
+for a day. It keeps the 6 newest copies and deletes older ones that no run
+used for an hour. One copy of an addon is about 250 MB, so the host keeps
+about 1.5 GB at most.
+
+The host needs ssh key login without a prompt, rsync and luajit. Remote
+workers run under `nice`. When the host has `systemd-run`, the workers of all
+runs share `wowtest.slice`, capped at `WOWTEST_REMOTE_MEMORY` (default `12G`).
+A worker that goes over the cap is killed, and another worker runs its file
+again. When the host does not answer,
 the run prints a WARNING and runs every file here. When a remote worker fails
 without a result, a second worker runs its file again, and that worker slot stops.
 

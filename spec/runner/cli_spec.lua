@@ -108,6 +108,22 @@ describe("wowtest cli", function()
 			handle:close()
 		end)
 
+		it("prunes old and surplus copies on the host before it copies", function()
+			local base = Config.Quote(home) .. "/.cache/wowtest-remote/"
+			os.execute("mkdir -p " .. base .. "stale && touch -d '2 days ago' " .. base .. "stale")
+			for n = 1, 7 do
+				os.execute("mkdir -p " .. base .. "recent-" .. n .. " && touch -d '2 hours ago' " .. base .. "recent-" .. n)
+			end
+			local output = RunRemote("--remote fake:1 --tag fast")
+			assert.is_true(Has(output, "2 passed, 0 failed"), output)
+			local handle = io.popen("ls " .. base)
+			local copies = {}
+			for name in handle:lines() do copies[#copies + 1] = name end
+			handle:close()
+			assert.equals(6, #copies, table.concat(copies, " "))
+			for _, name in ipairs(copies) do assert.is_true(name ~= "stale", name) end
+		end)
+
 		it("takes the host from WOWTEST_REMOTE", function()
 			local output = RunRemote("--tag fast", "WOWTEST_REMOTE=fake:1 ")
 			assert.is_true(Has(output, "in 1 processes + 1 on fake"), output)

@@ -7,9 +7,13 @@ runs one spec file at a time there over ssh. A worker sends its result back
 on fd 3, so the parent reads it like a local worker's result file.
 
 The host needs ssh (key login, no prompt), rsync and luajit (or the local
-interpreter's name). Each remote worker runs under nice, in its own memory
-capped systemd scope when the host has systemd-run (WOWTEST_REMOTE_MEMORY,
-default 3G). WOWTEST_SSH replaces the ssh command (the specs use a fake one).
+interpreter's name). Remote workers run under nice. When the host has
+systemd-run, each worker gets its own scope in wowtest.slice, and that slice
+caps every run's workers on the host together (WOWTEST_REMOTE_MEMORY, default
+12G). WOWTEST_SSH replaces the ssh command (the specs use a fake one).
+
+Each run prunes the host's copies first: it deletes copies that no run used
+for a day, and copies past the KEEP newest that no run used for an hour.
 ]]
 local Config = require("wowtest.config")
 local Quote = Config.Quote
@@ -17,6 +21,8 @@ local Quote = Config.Quote
 local Remote = {}
 
 local BASE = ".cache/wowtest-remote"
+local KEEP = 6
+local SLICE = "wowtest.slice"
 -- Copies of the project skip what a spec never reads and what the host keeps
 -- for itself (its own Blizzard source and proof art caches).
 local EXCLUDES = { ".git", ".beluga", "node_modules", ".proof", ".proof-art", ".release", ".build",
@@ -108,11 +114,16 @@ end
 function Remote.Prepare(remote, cwd, libRoot, dir, index)
 	remote.sockets = { dir .. "/ssh-" .. index .. "-1" }
 	remote.folder = Remote.Folder(cwd)
-	-- Prints the CPU count and whether systemd-run can cap a user scope; makes
-	-- the copy's folder and drops copies nobody ran for two weeks.
+	-- Makes the copy's folder and prunes the other copies, then prints the CPU
+	-- count and "scope" when systemd-run can put workers in the capped slice.
+	local memory = os.getenv("WOWTEST_REMOTE_MEMORY") or "12G"
 	local probe = "mkdir -p " .. remote.folder .. "/project && touch " .. remote.folder
-		.. " && find " .. BASE .. " -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + ;"
-		.. " nproc; systemd-run --user --scope --quiet true 2>/dev/null && echo scope"
+		.. " && cd " .. BASE .. " && ls -1t | tail -n +" .. (KEEP + 1)
+		.. " | while read -r copy; do find \"$copy\" -maxdepth 0 -mmin +60 -exec rm -rf {} +; done"
+		.. " && find . -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + ; cd;"
+		.. " nproc; systemd-run --user --scope --quiet true 2>/dev/null"
+		.. " && systemctl --user set-property --runtime " .. SLICE .. " MemoryMax=" .. memory
+		.. " MemorySwapMax=0 && echo scope"
 	local text, ok = Capture("{ " .. Open(remote.host, remote.sockets[1], probe) .. "; } 2>&1")
 	if not ok then return nil, "ssh failed: " .. (text:match("[^\n]+") or "no answer") end
 	remote.jobs = remote.jobs or tonumber(text:match("^%s*(%d+)")) or 1
@@ -125,9 +136,8 @@ function Remote.Prepare(remote, cwd, libRoot, dir, index)
 			break
 		end
 	end
-	local memory = os.getenv("WOWTEST_REMOTE_MEMORY") or "3G"
 	remote.wrap = text:find("scope", 1, true)
-		and "nice -n 10 systemd-run --user --scope --quiet -p MemoryMax=" .. memory .. " -p MemorySwapMax=0 "
+		and "nice -n 10 systemd-run --user --scope --quiet --slice=" .. SLICE .. " "
 		or "nice -n 10 "
 	text, ok = Capture(RsyncCommand(remote, cwd, remote.folder .. "/project"))
 	if ok and Remote.CopiesLibrary(cwd, libRoot) then
