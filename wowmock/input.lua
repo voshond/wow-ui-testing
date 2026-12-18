@@ -15,7 +15,8 @@ be aimed at: it gets the input itself when it takes it.
 
 Mock.Slash runs a slash command line through SlashCmdList. Mock.Press runs the
 binding of a key (SetBinding, an addon's Bindings.xml); Escape
-closes UISpecialFrames, as the client's TOGGLEGAMEMENU does.
+closes UISpecialFrames, as the client's TOGGLEGAMEMENU does, and M toggles
+Blizzard's world map once Blizzard.LoadWorldMap loaded it (TOGGLEWORLDMAP).
 
 Stand-ins, not checked in game: a disabled button eats clicks and drags
 without running OnMouseDown or OnMouseUp; a drag never clicks; the wheel goes
@@ -337,9 +338,13 @@ return function(Mock)
 			TOGGLEGAMEMENU = function()
 				if not Mock.RunUntainted(CloseSpecialWindows) then Mock.gameMenuShown = not Mock.gameMenuShown end
 			end,
+			-- Bindings_Camelot.xml's: Blizzard's world map (Blizzard.LoadWorldMap); nothing without it.
+			TOGGLEWORLDMAP = function()
+				if rawget(_G, "WorldMapFrame") then Mock.RunUntainted(ToggleWorldMap) end
+			end,
 		}
 	end
-	local DEFAULT_KEYS = { ESCAPE = "TOGGLEGAMEMENU" }
+	local DEFAULT_KEYS = { ESCAPE = "TOGGLEGAMEMENU", M = "TOGGLEWORLDMAP" }
 
 	-- The <Binding> entries of an addon's Bindings.xml: each body runs as a
 	-- chunk with `keystate` ("down") set, like the client's.

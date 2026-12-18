@@ -21,6 +21,8 @@ end
 local MOCK_ONLY = {
 	Secret = "test helper creating fake secrets",
 	["Mock.TickUnitVisibility"] = "test helper",
+	-- The snapshot records engine namespaces by their C_ prefix only.
+	["Kiosk.IsEnabled"] = "engine table Blizzard_FrameXML's NavigationBar calls (no kiosk session)",
 }
 
 local Blizzard = require("wowmock.blizzard")

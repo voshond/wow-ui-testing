@@ -10,7 +10,8 @@ file into an element tree; Xml.Load walks a <Ui> in document order:
   virtual <Texture>, <FontString>, <Line>, <MaskTexture>
                                  templates regions inherit (Mock.regionTemplates)
   other frames                   created with their size, anchors, layers, special
-                                 textures, child frames, key values and scripts;
+                                 textures, child frames (a <ScrollChild> too), key
+                                 values and scripts;
                                  children's OnLoad runs before their parent's
   <Font>                         a font object (a virtual one too, unless one has its name)
   virtual <AnimationGroup>       templates animation groups inherit (Mock.animationTemplates)
@@ -95,7 +96,7 @@ local function True(value) return value == "true" end
 Xml.FRAME_TYPES = {}
 for tag in ([[Frame Button CheckButton Slider StatusBar EditBox ScrollFrame GameTooltip Cooldown Model PlayerModel
 	ModelScene ColorSelect MessageFrame ScrollingMessageFrame SimpleHTML MovieFrame EventFrame DropdownButton
-	ItemButton Minimap QuestPOIFrame]]):gmatch("%S+") do
+	ItemButton Minimap QuestPOIFrame ScenarioPOIFrame]]):gmatch("%S+") do
 	Xml.FRAME_TYPES[tag] = true
 end
 
@@ -498,6 +499,10 @@ local function BuildFrame(frame, element, path, intrinsic)
 	end
 	for _, child in ipairs(Children(element, "Frames")) do
 		if Xml.IsFrameTag(child.tag) then CreateFrameElement(child, frame, path) end
+	end
+	-- A scroll frame's <ScrollChild>: its one frame, set as the scroll child.
+	for _, child in ipairs(Children(element, "ScrollChild")) do
+		if Xml.IsFrameTag(child.tag) then frame:SetScrollChild(CreateFrameElement(child, frame, path)) end
 	end
 	local waiting = pending
 	pending = outer
