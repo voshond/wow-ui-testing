@@ -448,6 +448,80 @@ local position = C_Map.GetPlayerMapPosition(1429, "player")
 - `Mock.Install` puts the player outdoors and standing in Stormwind City.
   `State.GetWorld()` returns the stored position for checks in specs.
 
+### Quest log
+
+`wowmock/quests.lua` adds the player's quest log to `Mock.State`. A quest
+record has a `questID` and a `title`, and any of `level`, `difficultyLevel`,
+`suggestedGroup`, `frequency`, `header`, `isComplete`, `isFailed`, `isHidden`,
+`classification`, `tag` (QuestTagInfo), `isTrivial`, `pushable`,
+`canAbandon`, `watched`, `objectives` (QuestObjectiveInfo records), `uiMapID`
+with `x` and `y`, `description`, `objectivesText`, `completionText`,
+`rewards` and `choices` (`{ name, texture, count, quality, isUsable, itemID }`),
+`money` and `xp`.
+
+```lua
+State.SetQuests({
+	{ questID = 60, title = "Kobold Candles", level = 7, header = "Elwynn Forest", uiMapID = 1429, x = 0.35, y = 0.55,
+		objectives = { { text = "Large Candle: 3/8", type = "item", numFulfilled = 3, numRequired = 8 } } },
+})                                           -- QUEST_ACCEPTED(60), QUEST_LOG_UPDATE
+State.UpdateQuest(60, { isComplete = true }) -- UNIT_QUEST_LOG_CHANGED("player"), QUEST_LOG_UPDATE
+C_SuperTrack.SetSuperTrackedQuestID(60)      -- SUPER_TRACKING_CHANGED
+State.TurnInQuest(60)                        -- QUEST_TURNED_IN(60, xp, money), QUEST_REMOVED, QUEST_LOG_UPDATE
+```
+
+| Setter | Events |
+| --- | --- |
+| `SetQuests({ quest, ... })` | `QUEST_REMOVED(questID, false)` per quest gone, `QUEST_ACCEPTED(questID)` per new quest, then `QUEST_LOG_UPDATE` |
+| `AddQuest(quest)` | `QUEST_ACCEPTED(questID)`, `QUEST_LOG_UPDATE` |
+| `UpdateQuest(questID, fields)` | `UNIT_QUEST_LOG_CHANGED("player")`, `QUEST_LOG_UPDATE` |
+| `RemoveQuest(questID)` | `SUPER_TRACKING_CHANGED` when it was super-tracked, `QUEST_REMOVED(questID, false)`, `QUEST_LOG_UPDATE` |
+| `TurnInQuest(questID)` | `QUEST_TURNED_IN(questID, xp, money)`, then as `RemoveQuest` |
+| `SetCompletedQuests({ questID, ... })` | none |
+| `SetUnitQuests(unit, { questID, ... })` | `UNIT_QUEST_LOG_CHANGED(unit)` |
+
+| Client call | Events |
+| --- | --- |
+| `C_QuestLog.AddQuestWatch(questID)` | `QUEST_WATCH_LIST_CHANGED(questID, true)` when it was not watched |
+| `C_QuestLog.RemoveQuestWatch(questID)` | `QUEST_WATCH_LIST_CHANGED(questID, false)` |
+| `C_SuperTrack.SetSuperTrackedQuestID(questID)`, `SetSuperTrackedUserWaypoint(bool)`, `ClearAllSuperTracked()` | `SUPER_TRACKING_CHANGED` when it changed |
+| `C_QuestLog.SetSelectedQuest(questID)` | none |
+
+- `C_QuestLog` (`GetNumQuestLogEntries`, `GetInfo`, `GetLogIndexForQuestID`,
+  `GetQuestIDForLogIndex`, `GetTitleForQuestID`, `IsOnQuest`, `IsComplete`,
+  `IsFailed`, `GetQuestObjectives`, `GetQuestDifficultyLevel`,
+  `IsQuestTrivial`, `GetQuestTagInfo`, `GetSuggestedGroupSize`,
+  `GetQuestsOnMap`, the watch functions, `IsPushableQuest`, `CanAbandonQuest`,
+  `IsUnitOnQuest`, `GetAllCompletedQuestIDs`, `IsQuestFlaggedCompleted`, the
+  selected quest), `C_SuperTrack`, `C_QuestInfoSystem.GetQuestClassification`,
+  `GetQuestLink`, `GetQuestUiMapID`, `GetQuestLogIndexByID` and the detail
+  readers (`GetQuestLogQuestText`, `GetQuestLogCompletionText`, the reward,
+  choice, money and XP readers) answer from that state. Each call returns new
+  tables.
+- The log lists quests without a `header` first, then each header (in the
+  order of its first quest) followed by its quests. Headers are never
+  collapsed.
+- New quests are watched (`Enum.QuestWatchType.Automatic`), as with the
+  client's autoQuestWatch, unless `watched` is false. `AddQuestWatch` makes
+  a watch manual and refuses more than `MAX_QUEST_WATCHES`.
+- The detail readers read the quest given (a questID, or a log index for the
+  two text readers), else the selected quest.
+- `IsQuestTrivial` is true when the player's level exceeds the quest's
+  difficulty level by more than `UnitQuestTrivialLevelRange("player")`,
+  unless the quest sets `isTrivial`.
+- `IsUnitOnQuest("player", id)` reads the log. Other units read the
+  `quests` list that `SetUnitQuests` or a `State.SetGroup` member's `quests`
+  field gives.
+- `C_CurrencyInfo.GetCoinTextureString(copper, fontHeight?)` joins the
+  client's `GOLD_AMOUNT_TEXTURE`, `SILVER_AMOUNT_TEXTURE` and
+  `COPPER_AMOUNT_TEXTURE` for each amount above 0 (copper alone for 0), as
+  Blizzard's GetMoneyString does.
+- `QuestLogPushQuest(index)` only records the share. `State.GetQuests()`
+  returns the log, watches, super-tracking, completed quests and shares for
+  checks in specs.
+- Stand-ins: the order of the events in one change is not verified against
+  the client. `GetQuestsOnMap` lists a quest only on its own `uiMapID`, not on
+  the parent maps. A header row's `questClassification` is Normal.
+
 ### Bags, items, trade and friends
 
 `wowmock/items.lua` adds bags, the item catalog, the cursor, the trade window
