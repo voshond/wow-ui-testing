@@ -1026,6 +1026,9 @@ function Methods:GetID() return self.__state.id or 0 end
 function Methods:SetAlpha(alpha)
 	assert(Mock.IsSecret(alpha) or type(alpha) == "number", "alpha must be numeric")
 	self.__state.alpha = alpha
+	-- A texture keeps one alpha: SetAlpha also replaces the vertex colour's.
+	local color = self.__state.vertexColor
+	if color and self.__type == "Texture" then color[4] = alpha end
 	Record(self, "SetAlpha", alpha)
 end
 local function BelowSecretAlpha(self)
@@ -1265,9 +1268,14 @@ function Methods:GetMaskTexture(index) return (self.__state.masks or {})[index] 
 -- The Minimap's mask file: it shapes the map the client draws, not the
 -- Minimap's child frames. The client has no getter.
 function Methods:SetMaskTexture(file) self.__state.maskTexture = file end
+-- Observed in game (Forever 1.60.1.71542, FramesUI_Gallery lab): a texture
+-- keeps one alpha. The vertex colour's alpha and SetAlpha write the same
+-- value and the last call wins; a colour without an alpha keeps it.
 function Methods:SetVertexColor(r, g, b, a)
+	if a == nil and self.__type == "Texture" then a = self.__state.alpha end
 	self.__state.vertexColor = { r, g, b, a }
 	self.__state.gradient = nil
+	if a ~= nil and self.__type == "Texture" then self.__state.alpha = a end
 end
 function Methods:GetVertexColor()
 	local color = self.__state.vertexColor or {}
