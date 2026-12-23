@@ -7,40 +7,40 @@
     "format": 1,
     "tables": {
       "UiCanvas": {
-        "filename": "UiCanvas.1.60.1.71542.csv",
+        "filename": "UiCanvas.1.60.1.71619.csv",
         "rows": 2,
         "sha256": "22cc097b99e6ebdd44575a85bb5ed07c77a3820edc631e405e84a37ecda154dc",
-        "url": "https://wago.tools/db2/UiCanvas/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiCanvas/csv?build=1.60.1.71619&locale=enUS"
       },
       "UiTextureAtlas": {
-        "filename": "UiTextureAtlas.1.60.1.71542.csv",
+        "filename": "UiTextureAtlas.1.60.1.71619.csv",
         "rows": 2826,
         "sha256": "a53e784e29c3a42d4a991e843fa1908d15f1fc381c66ac4ecfc508c3b7d19041",
-        "url": "https://wago.tools/db2/UiTextureAtlas/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiTextureAtlas/csv?build=1.60.1.71619&locale=enUS"
       },
       "UiTextureAtlasElement": {
-        "filename": "UiTextureAtlasElement.1.60.1.71542.csv",
+        "filename": "UiTextureAtlasElement.1.60.1.71619.csv",
         "rows": 20817,
         "sha256": "d5b5244ceefcde365bbdcf925104ddf848ce35554bc182b7d9e06071abc7d262",
-        "url": "https://wago.tools/db2/UiTextureAtlasElement/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiTextureAtlasElement/csv?build=1.60.1.71619&locale=enUS"
       },
       "UiTextureAtlasMember": {
-        "filename": "UiTextureAtlasMember.1.60.1.71542.csv",
+        "filename": "UiTextureAtlasMember.1.60.1.71619.csv",
         "rows": 20685,
         "sha256": "000fe3517bb7600aeee97b4465e9c721accd6914dde6ba079ebe00a6e2562d6b",
-        "url": "https://wago.tools/db2/UiTextureAtlasMember/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiTextureAtlasMember/csv?build=1.60.1.71619&locale=enUS"
       }
     }
   },
-  "build": "1.60.1.71542",
+  "build": "1.60.1.71619",
   "fileExports": {
     "format": 1,
     "tables": {
       "ManifestInterfaceData": {
-        "filename": "ManifestInterfaceData.1.60.1.71542.csv",
+        "filename": "ManifestInterfaceData.1.60.1.71619.csv",
         "rows": 134284,
         "sha256": "71b82f75741b87ad38c82bb73cba99b3e3bdeb6c0c00e09dde1298dafce31441",
-        "url": "https://wago.tools/db2/ManifestInterfaceData/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/ManifestInterfaceData/csv?build=1.60.1.71619&locale=enUS"
       }
     }
   },
@@ -49,16 +49,16 @@
     "format": 1,
     "tables": {
       "GlobalColor": {
-        "filename": "GlobalColor.1.60.1.71542.csv",
+        "filename": "GlobalColor.1.60.1.71619.csv",
         "rows": 337,
         "sha256": "bd6fdb553373573adc0b0238abd9820d1353fb05eabcf3ad337f1cdecce742a6",
-        "url": "https://wago.tools/db2/GlobalColor/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/GlobalColor/csv?build=1.60.1.71619&locale=enUS"
       },
       "GlobalStrings": {
-        "filename": "GlobalStrings.1.60.1.71542.csv",
-        "rows": 27404,
-        "sha256": "fbd4bf8d8b492f1667d714ab95e61399a25b8c47ccf9c5a0830681776f83f55e",
-        "url": "https://wago.tools/db2/GlobalStrings/csv?build=1.60.1.71542&locale=enUS"
+        "filename": "GlobalStrings.1.60.1.71619.csv",
+        "rows": 27406,
+        "sha256": "7097380cdff8a6a64a3651dc8a80c57306efae6c7880dde25f5616d47a3c1b16",
+        "url": "https://wago.tools/db2/GlobalStrings/csv?build=1.60.1.71619&locale=enUS"
       }
     }
   },
@@ -67,28 +67,28 @@
     "format": 1,
     "tables": {
       "AreaTable": {
-        "filename": "AreaTable.1.60.1.71542.csv",
+        "filename": "AreaTable.1.60.1.71619.csv",
         "rows": 1421,
         "sha256": "a27b4d7e8fecd42b8841ab57738fc503417fb8fceeb8015be78755540de060bf",
-        "url": "https://wago.tools/db2/AreaTable/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/AreaTable/csv?build=1.60.1.71619&locale=enUS"
       },
       "UiMap": {
-        "filename": "UiMap.1.60.1.71542.csv",
+        "filename": "UiMap.1.60.1.71619.csv",
         "rows": 60,
         "sha256": "1f4aac70eaac015b1d2d0ea0faf6e3d7fb2cf7afdf45e5bb6772d9b80a72346b",
-        "url": "https://wago.tools/db2/UiMap/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiMap/csv?build=1.60.1.71619&locale=enUS"
       },
       "UiMapAssignment": {
-        "filename": "UiMapAssignment.1.60.1.71542.csv",
+        "filename": "UiMapAssignment.1.60.1.71619.csv",
         "rows": 61,
         "sha256": "79267e8be8034e47daab14350411b3acc0b1f64e86efc9d821a217497254ca0a",
-        "url": "https://wago.tools/db2/UiMapAssignment/csv?build=1.60.1.71542&locale=enUS"
+        "url": "https://wago.tools/db2/UiMapAssignment/csv?build=1.60.1.71619&locale=enUS"
       }
     }
   },
   "wowUiSource": {
     "branch": "forever",
-    "commit": "d3c9f5a2632e742b0314bd01ac547abf30d4b8f5",
+    "commit": "2b3f09328bec9bc7ccc08aa3a15090d0307d86ac",
     "repository": "Gethe/wow-ui-source"
   }
 }
