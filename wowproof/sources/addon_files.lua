@@ -30,11 +30,17 @@ local function Find(dir, parts)
 	return dir
 end
 
+-- The working directory's own name. Text layout resolves a font on every
+-- measurement, and Lua cannot change directory: ask for it once.
+local workingDirName
 local function WorkingDirName()
-	local pipe = io.popen("pwd")
-	local dir = pipe:read("*l")
-	pipe:close()
-	return dir and dir:match("([^/]+)$")
+	if workingDirName == nil then
+		local pipe = io.popen("pwd")
+		local dir = pipe:read("*l")
+		pipe:close()
+		workingDirName = dir and dir:match("([^/]+)$") or ""
+	end
+	return workingDirName
 end
 
 -- Remembers the folder of a loaded addon (the folder of its TOC).
@@ -54,7 +60,7 @@ function AddonFiles.Resolve(path)
 		local dir = Find(root, { addon })
 		if dir then candidates[#candidates + 1] = dir end
 	end
-	if (WorkingDirName() or ""):lower() == addon:lower() then candidates[#candidates + 1] = "." end
+	if WorkingDirName():lower() == addon:lower() then candidates[#candidates + 1] = "." end
 	-- The client loads a file named without an extension from its .blp, else its .tga.
 	local names = { parts[#parts] }
 	if not names[1]:find(".", 1, true) then names[2], names[3] = names[1] .. ".blp", names[1] .. ".tga" end

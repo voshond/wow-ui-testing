@@ -133,6 +133,18 @@ describe("wowproof addon file source", function()
 		assert.is_nil(AddonFiles.Resolve("Interface\\AddOns\\Panel_Extra\\Art\\Missing"))
 	end)
 
+	it("starts no process for a path it has looked up before", function()
+		local path = "Interface\\AddOns\\Panel_Extra\\Libs\\Kit\\Fonts\\Body-Medium.ttf"
+		local first = AddonFiles.Resolve(path)
+		local popen, started = io.popen, {}
+		io.popen = function(command, ...) started[#started + 1] = command; return popen(command, ...) end
+		local ok, second = pcall(AddonFiles.Resolve, path)
+		io.popen = popen
+		assert.is_true(ok, second)
+		assert.equals(first, second)
+		assert.same({}, started)
+	end)
+
 	it("answers nil for game paths, missing files and non-strings", function()
 		assert.is_nil(AddonFiles.Resolve("Fonts\\FRIZQT__.TTF"))
 		assert.is_nil(AddonFiles.Resolve("Interface\\AddOns\\Panel_Extra\\Fonts\\Missing.ttf"))
